@@ -64,18 +64,35 @@ SEED = 42
 K_MIN, K_MAX = 2, 10
 Q_INIT = 6.0
 
-# An arm is one pooling configuration.  Fixed presets pin mask_mode/mask_order so
-# a sweep cannot silently compare two arms that differ in more than one thing;
-# the bare 'v2' arm is the only one that reads --mask-mode / --mask-order.
+# An arm is one pooling configuration.  A preset pins whatever defines that arm's
+# identity; anything it leaves open falls back to the --flags, and an inline
+# [override] beats both.  Pinning is what stops a sweep silently comparing two
+# arms that differ in more than one thing.
+#
+# The three current V2 arms share TUNED_P so that mask_mode is the only thing
+# separating them.  Those values are not arbitrary: p_map is a convex combination
+# of the p_k, so it cannot leave [min p_k, max p_k], and the library default puts
+# every p_k at 4.0 +- 0.1 -- which caps the whole adaptive mechanism at 0.36% of
+# the output.  Spreading them fixes that, but the spread has to stay inside the
+# useful exponent range: a geomspace(1, 10) spread puts 4 of 10 clusters above
+# p=4 and measured 0.94 pp WORSE than mavg over 5 paired seeds, CI
+# [-1.63, -0.26], p=0.019 -- the only statistically significant result in the
+# whole sweep.  geomspace(1, 4) keeps every cluster in the flat, safe region.
+#
+# 'v2_index' deliberately keeps the old p_k so it still reproduces the legacy run.
+TUNED_P = {'p_init': 'geomspace', 'p_lo': 1.0, 'p_hi': 4.0, 'p_per_channel': True}
+
 ARMS = {
     'mmax':          {'kind': 'fzooling', 'fzool_type': 'maxf'},
     'mavg':          {'kind': 'fzooling', 'fzool_type': 'wavgf'},
     'v2':            {'kind': 'v2'},
     'adaptive_k_v2': {'kind': 'v2'},
-    'v2_rank':       {'kind': 'v2', 'mask_mode': 'location', 'mask_order': 'membership'},
+    'v2_rank':       {'kind': 'v2', 'mask_mode': 'location',
+                      'mask_order': 'membership', **TUNED_P},
+    'v2_none':       {'kind': 'v2', 'mask_mode': 'none', **TUNED_P},
+    'v2_layer':      {'kind': 'v2', 'mask_mode': 'layer',
+                      'mask_order': 'membership', **TUNED_P},
     'v2_index':      {'kind': 'v2', 'mask_mode': 'location', 'mask_order': 'index'},
-    'v2_none':       {'kind': 'v2', 'mask_mode': 'none'},
-    'v2_layer':      {'kind': 'v2', 'mask_mode': 'layer', 'mask_order': 'membership'},
 }
 
 for _gpu in tf.config.list_physical_devices('GPU'):
@@ -123,7 +140,12 @@ def parse_args():
                          'a +-0.2 band and leaves the routing worth <1%% of the '
                          'output.  linspace/geomspace spread them over [--p-lo, --p-hi].')
     v2.add_argument('--p-lo', type=float, default=1.0)
-    v2.add_argument('--p-hi', type=float, default=10.0)
+    v2.add_argument('--p-hi', type=float, default=4.0,
+                    help='upper end of the p_k spread.  Keep it at 4: accuracy '
+                         'is flat for p in [1, 4] but falls off a cliff above '
+                         'it (fixed p=6 measured 2.8 pp below fixed p=1), and a '
+                         'spread reaching p=10 was the only configuration that '
+                         'lost to mavg significantly')
     v2.add_argument('--p-per-channel', action='store_true',
                     help='give every channel its own pooling exponent, p_raw '
                          '(K, C) instead of (K,).  The scalar p_map is flat in '
@@ -216,31 +238,42 @@ def p_init_values(kind, lo, hi, k):
 
 
 def resolve_arm(spec, args):
-    """Concrete layer configuration for one arm, with --flags and [overrides]."""
+    """
+    Concrete layer configuration for one arm.
+
+    Precedence is preset > --flags > nothing, then an inline [override] on top of
+    all of it.  The preset has to win over the flags rather than the other way
+    round: a preset only pins the handful of keys that define what that arm IS,
+    and those must survive a global flag that was meant for the arms which leave
+    the key open.
+    """
     name, overrides = parse_arm_spec(spec)
     cfg = dict(ARMS[name])
     cfg['arm'] = spec
+
     if cfg['kind'] == 'fzooling':
         # p_inits matters just as much here: Fzooling shares the 4.0 +- 0.1
         # default, so a spread-p_k Fzooling is the control that says whether the
         # gain belongs to the spread or to the adaptive routing on top of it.
-        cfg.update(num_clusters=args.num_clusters, m=2.0, p_init=args.p_init,
-                   p_lo=args.p_lo, p_hi=args.p_hi)
-        cfg.update(overrides)
-        cfg['p_inits'] = p_init_values(cfg['p_init'], cfg['p_lo'], cfg['p_hi'],
-                                       cfg['num_clusters'])
-        return cfg
-    cfg.setdefault('mask_mode', args.mask_mode)
-    cfg.setdefault('mask_order', args.mask_order)
-    cfg.update(k_min=K_MIN, k_max=K_MAX, q_init=args.q_init,
-               learnable_q=not args.fixed_q, temperature=args.temperature,
-               normalize_input=True, center_init=args.center_init,
-               fzool_type=args.v2_fzool, p_init=args.p_init,
-               p_lo=args.p_lo, p_hi=args.p_hi, pool_mode=args.pool_mode,
-               p_per_channel=args.p_per_channel)
+        fallbacks = dict(num_clusters=args.num_clusters, m=2.0,
+                         p_init=args.p_init, p_lo=args.p_lo, p_hi=args.p_hi)
+        size_key = 'num_clusters'
+    else:
+        fallbacks = dict(mask_mode=args.mask_mode, mask_order=args.mask_order,
+                         k_min=K_MIN, k_max=K_MAX, q_init=args.q_init,
+                         learnable_q=not args.fixed_q,
+                         temperature=args.temperature, normalize_input=True,
+                         center_init=args.center_init, fzool_type=args.v2_fzool,
+                         p_init=args.p_init, p_lo=args.p_lo, p_hi=args.p_hi,
+                         pool_mode=args.pool_mode,
+                         p_per_channel=args.p_per_channel)
+        size_key = 'k_max'
+
+    for key, value in fallbacks.items():
+        cfg.setdefault(key, value)
     cfg.update(overrides)
     cfg['p_inits'] = p_init_values(cfg['p_init'], cfg['p_lo'], cfg['p_hi'],
-                                   cfg['k_max'])
+                                   cfg[size_key])
     return cfg
 
 

@@ -7,7 +7,7 @@ from .tmaxavg_pooling import TMaxAvgPooling2D
 from .fuzzy_pooling import FuzzyPooling2D
 from .fixed_fuzzy_pooling import FixedFuzzyPooling2D
 from .fp_pooling import FuzzyPooling2D_FP
-from .adaptive_k_pooling import AdaptiveKFzooling
+from .adaptive_k_v2 import AdaptiveKFzoolingV2, initialize_centers_v2
 
 __all__ = [
     'ScalarClip',
@@ -19,5 +19,6 @@ __all__ = [
     'FuzzyPooling2D',
     'FixedFuzzyPooling2D',
     'FuzzyPooling2D_FP',
-    'AdaptiveKFzooling',
+    'AdaptiveKFzoolingV2',
+    'initialize_centers_v2',
 ]

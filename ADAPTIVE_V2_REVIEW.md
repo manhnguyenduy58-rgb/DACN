@@ -152,3 +152,138 @@ tạo speed-up inference. Nếu sau paired multi-seed V2 không tăng accuracy/F
 nghĩa hoặc không cải thiện robustness/calibration, nên báo đây là kết quả âm tính
 có bằng chứng thay vì gọi là cải tiến hiệu năng. Khi đó đóng góp đáng tin hơn là
 phân tích vì sao entropy-adaptive masking không đem lại lợi ích cho FCM pooling.
+
+## 8. Kết quả thực nghiệm (2026-08-12)
+
+Protocol mục 6 đã được chạy trên LeNet-5 + CIFAR-10, 15 epoch, lịch LR cosine cố
+định (không dùng `ReduceLROnPlateau`, để mọi arm nhận cùng ngân sách tối ưu hóa).
+Kết luận: **không cấu hình `adaptive_k_v2` nào vượt `mavg` có ý nghĩa thống kê.**
+Đây là kết quả âm tính đúng như mục 7 dự liệu, nhưng nay có các phép đo giải
+thích nguyên nhân.
+
+### 8.1. Nút thắt `p_k` — xác nhận và định lượng mục 3-P1
+
+Mục 3-P1 dự đoán routing FCM gần như trơ. Phép đo trực tiếp xác nhận, và chỉ ra
+cơ chế chính xác: `p_map = sum_k u_k p_k` là **tổ hợp lồi**, nên nó không bao giờ
+ra khỏi `[min p_k, max p_k]`. Init mặc định đặt mọi `p_k` ở `4.0 +/- 0.1`, tức
+toàn bộ cơ chế adaptive bị nhốt trong `+/-0.2` số mũ bất kể membership, K(t) hay
+q làm gì.
+
+Đo tại stage 1 (`out_delta` = mức output đổi khi thay `p_map` bằng trung bình
+không gian của chính nó, tức "routing đáng giá bao nhiêu"):
+
+| `p_inits` | dải `p_map` | CV | `out_delta` | grad centers | grad q_raw |
+|---|---|---:|---:|---:|---:|
+| mặc định `4.0 +/- 0.1` | 3.95 – 4.16 | 0.9% | **0.36%** | 1.1e-4 | 2e-6 |
+| `geomspace(1, 10)` | 1.00 – 8.56 | 48.6% | **19.1%** | 9.9e-4 | 1.0e-4 |
+
+Giãn `p_k` làm routing "sống dậy" gấp 53 lần, gradient tới centers tăng 9 lần,
+tới q tăng 52 lần. Về mặt giải tích, độ nhạy là `dp_map = sum_k du_k (p_k - pbar)`
+— tỉ lệ với **độ lệch** của `p_k` quanh trung bình, nên `std(p_k) ~ 0.1` chính là
+trần cứng.
+
+### 8.2. Vùng `p > 4` gây hại — kết quả có ý nghĩa thống kê duy nhất
+
+Quét số mũ **cố định** (dùng `mavg` với mọi `p_k` bằng nhau, khi đó `p_map = p`
+đúng bằng Lp pooling cố định), 15 epoch, 1 seed:
+
+| p cố định | 1 | 2 | 3 | ~4 (`mavg`) | 6 |
+|---|---:|---:|---:|---:|---:|
+| test acc | 57.95 | 57.63 | 57.28 | 57.57 | **54.76** |
+
+Độ chính xác **phẳng trong `[1, 4]`** (chênh 0.67 pp, nằm trong nhiễu) rồi sụp
+2.8 pp ở p=6. Hệ quả: `geomspace(1, 10)` đặt 4/10 cluster vào vùng có hại
+(4.64, 5.99, 7.74, 10.0), nên lợi ích của việc giãn bị triệt tiêu. Nhóm đối
+chứng xác nhận: `mavg[geomspace(1,10)]` đạt 56.98 so với `mavg` 57.57 — giãn
+`p_k` làm hại cả Fzooling, không riêng V2.
+
+Trên 5 seed paired, `v2_rank[geomspace(1,10)]` kém `mavg` **-0.94 pp**, CI 95%
+`[-1.63, -0.26]`, `p = 0.019`. Đây là kết quả duy nhất trong toàn bộ sweep vượt
+ngưỡng ý nghĩa — và nó là kết quả âm tính về dải `p_k`, không phải về V2.
+
+Thu dải về `[1, 4]` đảo ngược hoàn toàn: cùng cấu hình, chỉ đổi `p_hi` từ 10
+xuống 4, hiệu đi từ -0.84 lên +0.17 pp.
+
+### 8.3. Trần của cơ chế
+
+`adaptive_k_v2` có đúng **một** đầu ra: số mũ `p_map` cho mỗi cửa sổ pooling.
+Mục 8.2 cho thấy độ chính xác gần như không phụ thuộc vào số mũ đó trong vùng
+dùng được. Nghĩa là dù routing chính xác đến đâu, nó cũng chỉ đang điều chỉnh
+một đại lượng mà mạng không nhạy cảm. Đây là trần thật, không phải lỗi cài đặt.
+
+Đã thử hai cách mở rộng không gian đầu ra, cả hai đều không thoát được:
+
+- `pool_mode='mixture'`: đổi `M_p(x)` với `p = sum_k u_k p_k` thành
+  `sum_k u_k M_{p_k}(x)`, biến phụ thuộc vào membership thành bậc nhất. Đo được
+  gradient tới centers chỉ tăng **1.12 lần**, không phải bậc độ lớn — vì khi
+  `p_k` đã giãn thì `M'_p * std(p_k)` đã cùng bậc với `std_k(M_{p_k})`.
+- `p_per_channel=True`: `p_raw` từ `(K,)` thành `(K, C)`, cho mỗi kênh một số mũ
+  riêng. Cải thiện ~0.3 pp so với dạng vô hướng, vẫn trong nhiễu.
+
+### 8.4. Sàn nhiễu — vấn đề phương pháp đo
+
+Chạy lại **cùng arm, cùng seed** cho kết quả khác nhau: lệch tuyệt đối trung bình
+**0.41 pp**, lớn nhất **2.32 pp**, std 0.72 pp. Nguyên nhân là bất định của GPU
+(cuDNN autotuning, cộng dồn atomic); `tf.keras.utils.set_random_seed` không bật
+op determinism.
+
+Điều này **phá vỡ thiết kế paired-seed**: nhiễu tác động độc lập lên từng arm nên
+đóng góp `sqrt(2) * 0.72 ~ 1.0 pp` vào hiệu paired. Bằng chứng trực tiếp:
+`v2_rank[geomspace(1,4)]` cho **+0.49 pp ở một lần chạy và -0.13 pp ở lần khác**,
+cùng cấu hình, cùng 5 seed.
+
+`tf.config.experimental.enable_op_determinism()` khắc phục được (cờ
+`--deterministic`), nhưng làm `mavg` chậm 6-7 lần và `v2_rank` chậm **40 lần**
+(200s/epoch so với 5s) vì `argsort` trong rank-mask không có kernel deterministic.
+Với cùng ngân sách, tăng số seed hiệu quả hơn nhiều.
+
+### 8.5. Kết quả cuối — 20 seed paired
+
+Arm tốt nhất tìm được của mỗi loại, 20 seed paired, so với `mavg` (57.22%):
+
+| arm | mean | hiệu | CI 95% | p (t) | thắng | Wilcoxon |
+|---|---:|---:|---|---:|---:|---:|
+| `v2_rank[geomspace(1,4), per-channel]` | 57.71 | **+0.49** | `[-0.20, +1.17]` | 0.151 | 15/20 | 0.114 |
+| `mavg[p=1]` (Lp cố định, không adaptive) | 57.60 | +0.38 | `[-0.38, +1.13]` | 0.307 | 11/20 | 0.674 |
+| `v2_none[geomspace(1,4), per-channel]` | 57.57 | +0.34 | `[-0.29, +0.97]` | 0.273 | 13/20 | 0.349 |
+
+Cả ba CI đều chứa 0. `v2_rank` có tín hiệu mạnh nhất và nhất quán qua mọi vòng
+(+0.49 / +0.20 / +0.49), nhưng chưa chứng minh được.
+
+Độ lệch của hiệu paired là **1.46 pp** — gấp 3 lần hiệu đang đo. Hiệu từng seed
+trải từ -2.55 đến +4.19 pp. Để đạt 80% power cần **~71 seed** cho `v2_rank`
+(~9 giờ GPU), 124-143 seed cho hai arm còn lại. Mọi so sánh một seed trong mục 2
+vì vậy không có giá trị kết luận.
+
+Dữ liệu đầy đủ: `r5_combined_20seeds.csv`.
+
+## 9. Thay đổi code sau thực nghiệm
+
+- `--p-hi` mặc định đổi từ **10.0 xuống 4.0**. Giá trị cũ nằm trong vùng đã đo
+  được là có hại (mục 8.2), nên ai chạy runner không truyền cờ sẽ rơi vào cấu
+  hình tệ nhất.
+- Preset `v2_rank`, `v2_none`, `v2_layer` cùng mang `TUNED_P`
+  (`geomspace(1, 4)`, `p_per_channel=True`), để `mask_mode` là khác biệt duy
+  nhất giữa chúng. `v2_index` giữ nguyên `p_k` cũ để vẫn tái lập được run legacy.
+- Thứ tự ưu tiên cấu hình: **preset > `--flags` > mặc định**, rồi inline
+  `[override]` thắng tất cả. Preset phải thắng flags vì nó chỉ ghim vài khoá định
+  nghĩa arm đó, và các khoá ấy cần sống sót qua một flag toàn cục vốn dành cho
+  các arm để ngỏ khoá đó.
+- Thêm `pool_mode` (`exponent` mặc định, `mixture`), `p_per_channel`,
+  `--deterministic`, inline arm spec, và ghi CSV tăng dần sau mỗi seed.
+- Bộ regression test lên 13 test, gồm hai bất biến mới: `mixture == exponent`
+  khi mọi `p_k` bằng nhau, và per-channel tái tạo chính xác dạng vô hướng khi
+  mọi kênh giữ cùng số mũ.
+
+## 10. Nếu muốn theo tiếp
+
+Theo thứ tự giá trị kỳ vọng giảm dần:
+
+1. **Chạy 71 seed** cho riêng `v2_rank[geomspace(1,4), per-channel]` vs `mavg`
+   để kết luận dứt điểm về hiệu +0.49 pp (~9 giờ GPU).
+2. **Đổi backbone.** Trần ở mục 8.3 là đặc tính của LeNet-5/CIFAR-10, nơi độ
+   chính xác phẳng theo số mũ pooling. Mini-AlexNet 64/128/256 kênh có thể nhạy
+   hơn — số Mini-AlexNet cũ (V2 cao nhất 0.22 pp) chưa bao giờ được lặp lại.
+3. **Bỏ hướng số mũ.** Nếu routing chỉ điều khiển được một đại lượng mà mạng
+   không nhạy cảm, cần một cơ chế mà đầu ra không phải là số mũ Lp — ví dụ gating
+   trực tiếp trên feature thay vì trên số mũ.

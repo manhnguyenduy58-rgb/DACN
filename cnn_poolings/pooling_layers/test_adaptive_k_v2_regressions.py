@@ -4,7 +4,6 @@ import numpy as np
 import tensorflow as tf
 
 from cnn_poolings.callbacks import TemperatureAnnealing
-from cnn_poolings.pooling_layers.adaptive_k_pooling import AdaptiveKFzooling
 from cnn_poolings.pooling_layers.adaptive_k_v2 import AdaptiveKFzoolingV2
 from cnn_poolings.pooling_layers.fzooling import Fzooling
 
@@ -121,11 +120,20 @@ def test_forward_and_backward_stay_finite_at_a_center():
 
 
 def test_parent_frozen_path_still_matches_fixed_fzooling():
+    """
+    Frozen at K = num_clusters the layer must collapse onto plain Fzooling.
+
+    q_init=2 (i.e. the paper's m=2), a fixed q, no input normalisation and a
+    per-layer mask are the settings that reproduce the pre-merge AdaptiveKFzooling
+    exactly -- that class is gone, its behaviour lives on in this configuration.
+    """
     tf.keras.utils.set_random_seed(7)
     x = tf.random.uniform((2, 4, 4, 3), minval=0.05, maxval=2.0)
     fixed = Fzooling(num_clusters=3, pool_size=(2, 2), fzool_type='wavgf')
-    adaptive = AdaptiveKFzooling(k_min=1, k_max=3, pool_size=(2, 2),
-                                 fzool_type='wavgf')
+    adaptive = AdaptiveKFzoolingV2(k_min=1, k_max=3, pool_size=(2, 2),
+                                   fzool_type='wavgf', q_init=2.0,
+                                   learnable_q=False, mask_mode='layer',
+                                   normalize_input=False)
     fixed(x)
     adaptive(x)
 

@@ -1,10 +1,30 @@
 """
-EXPERIMENTAL variant of adaptive-K pooling. Nothing here is imported by the
-existing layers, models, callbacks or scripts -- `AdaptiveKFzooling` and every
-result produced with it are untouched.
+Adaptive-K fuzzy pooling -- the single implementation.
 
-Two changes, motivated by measurements in diagnose_k_gain.py and
-diagnose_k_discrimination.py:
+This used to be an experimental subclass of `AdaptiveKFzooling` in
+adaptive_k_pooling.py.  The two were merged into this one class: V2 was verified
+bit-identical to V1 across inference, training and the frozen deployment path,
+so nothing was lost.  The old layer is reproduced exactly by
+
+    AdaptiveKFzoolingV2(q_init=2/(m-1), learnable_q=False,
+                        mask_mode='layer', normalize_input=False)
+
+which is what the four model backbones now pass for `pool_type='adaptivek'`.
+
+The base mechanism: FCM memberships u_{b,ij,k} already encode how ambiguous a
+location is, so their Shannon entropy
+
+    H(u_{b,ij}) = - sum_k u_{b,ij,k} log(u_{b,ij,k} + eps)     in [0, log K_max]
+
+is a free "difficulty sensor" -- H ~ 0 means the location falls cleanly into one
+cluster, H ~ log K_max means it is maximally ambiguous.  That drives a cluster
+budget K(t) = K_min + (K_max - K_min) * H / log(K_max), applied through a soft
+mask rather than a hard slice so the gradient still reaches K(t), and tracked by
+an EMA (BatchNorm-style) so inference stays deterministic and `freeze_k()` can
+bake one integer K into a deployed model.
+
+Three changes on top of that base, motivated by measurements in diagnose_k_gain.py
+and diagnose_k_discrimination.py:
 
 (A) The FCM exponent q becomes a learnable per-layer parameter.
 
@@ -94,10 +114,10 @@ adds a per-cluster constant to d_k instead of equalising the distances.
 import numpy as np
 import tensorflow as tf
 
-from .adaptive_k_pooling import AdaptiveKFzooling
+from tensorflow.keras.layers import Layer
 
 
-class AdaptiveKFzoolingV2(AdaptiveKFzooling):
+class AdaptiveKFzoolingV2(Layer):
     """
     Adaptive-K pooling with a learnable sensor gain and an optional per-location
     cluster budget.
@@ -143,7 +163,15 @@ class AdaptiveKFzoolingV2(AdaptiveKFzooling):
                  temperature=1.0, mask_offset=0.5, ema_momentum=0.99,
                  q_init=6.0, learnable_q=True, q_min=0.5, mask_mode='location',
                  normalize_input=True, mask_order='membership',
-                 pool_mode='exponent', **kwargs):
+                 pool_mode='exponent', p_per_channel=False, **kwargs):
+        super().__init__(**kwargs)
+
+        if k_max < 2:
+            raise ValueError(f"k_max must be >= 2 (log(k_max) normaliser), got {k_max}")
+        if not 1 <= k_min <= k_max:
+            raise ValueError(f"need 1 <= k_min <= k_max, got k_min={k_min}, k_max={k_max}")
+        if fzool_type.lower() not in ('wavgf', 'maxf'):
+            raise ValueError(f"fzool_type must be 'wavgf' or 'maxf', got {fzool_type}")
         if q_init <= 0:
             raise ValueError(f"q_init must be positive, got {q_init}")
         if not 0 < q_min <= q_init:
@@ -164,13 +192,27 @@ class AdaptiveKFzoolingV2(AdaptiveKFzooling):
                 f"got {pool_mode}"
             )
 
-        # The parent stores a fuzzifier m; keep it consistent with q for anything
-        # that introspects it. q = 2/(m-1)  <=>  m = 1 + 2/q.
-        super().__init__(k_min=k_min, k_max=k_max, pool_size=pool_size, strides=strides,
-                         padding=padding, p_inits=p_inits, p_min=p_min, p_max=p_max,
-                         m=1.0 + 2.0 / q_init, fzool_type=fzool_type,
-                         temperature=temperature, mask_offset=mask_offset,
-                         ema_momentum=ema_momentum, **kwargs)
+        self.k_min = int(k_min)
+        self.k_max = int(k_max)
+        self.pool_size = tuple(pool_size)
+        self.strides = tuple(strides) if strides is not None else tuple(pool_size)
+        self.padding = padding.upper()
+        self.p_min = p_min
+        self.p_max = p_max
+        self.p_inits = p_inits
+        self.fzool_type = fzool_type.lower()
+        self.temperature_init = temperature
+        self.mask_offset = float(mask_offset)
+        self.ema_momentum = float(ema_momentum)
+        self.p_per_channel = bool(p_per_channel)
+
+        # `.m` is kept only so anything introspecting the old fuzzifier API sees a
+        # consistent value at construction time. q = 2/(m-1)  <=>  m = 1 + 2/q.
+        self.m = 1.0 + 2.0 / q_init
+
+        # Set by freeze_k(): a Python int, so slicing happens at trace time and the
+        # frozen graph really does less work.
+        self.frozen_k = None
 
         self.q_init = float(q_init)
         self.learnable_q = bool(learnable_q)
@@ -183,6 +225,8 @@ class AdaptiveKFzoolingV2(AdaptiveKFzooling):
     # ------------------------------------------------------------------ build
 
     def build(self, input_shape):
+        C = input_shape[-1]
+
         if self.learnable_q:
             # softplus(q_raw) + q_min = q_init  =>  q_raw = log(exp(q_init-q_min)-1)
             offset = max(self.q_init - self.q_min, 1e-3)
@@ -191,6 +235,53 @@ class AdaptiveKFzoolingV2(AdaptiveKFzooling):
                 initializer=tf.keras.initializers.Constant(float(np.log(np.expm1(offset)))),
                 trainable=True
             )
+
+        # Eq. 5 initialisation, identical to Fzooling but over K_max clusters.
+        default_p = (self.p_min + self.p_max) / 5.0
+        noise = np.random.normal(loc=0.0, scale=0.1, size=self.k_max)
+        p_init_values = (np.clip(default_p + noise, self.p_min, self.p_max)
+                         if self.p_inits is None else np.asarray(self.p_inits))
+        frac = np.clip((p_init_values - self.p_min) / (self.p_max - self.p_min),
+                       1e-4, 1.0 - 1e-4)
+        p_raw_init = np.log(frac / (1.0 - frac))
+
+        # One exponent per cluster (K,), or one per cluster and channel (K, C).
+        # The scalar form makes p_map a single number per pooling window, shared
+        # by every channel; measured on LeNet-5/CIFAR-10 the accuracy is flat in
+        # that number across p in [1, 4], so a router whose only output is that
+        # scalar has very little to gain. The per-channel form lets different
+        # feature maps be pooled differently at the same location.
+        p_shape = (self.k_max, C) if self.p_per_channel else (self.k_max,)
+        if self.p_per_channel:
+            p_raw_init = np.repeat(np.asarray(p_raw_init)[:, None], C, axis=1)
+
+        self.p_raw = self.add_weight(
+            name='p_raw', shape=p_shape,
+            initializer=tf.keras.initializers.Constant(p_raw_init), trainable=True
+        )
+        self.centers = self.add_weight(
+            name='centers', shape=(self.k_max, C),
+            initializer='glorot_uniform', trainable=True
+        )
+
+        # Non-trainable state -------------------------------------------------
+        # Soft-mask temperature; a callback can anneal this.
+        self.temperature = self.add_weight(
+            name='temperature', shape=(),
+            initializer=tf.keras.initializers.Constant(self.temperature_init),
+            trainable=False
+        )
+        # Running mean of H_layer, used at inference (BatchNorm-style).
+        self.h_ema = self.add_weight(
+            name='h_ema', shape=(),
+            initializer=tf.keras.initializers.Zeros(), trainable=False
+        )
+        # 0 until the first training step has populated h_ema.
+        self.ema_init = self.add_weight(
+            name='ema_init', shape=(),
+            initializer=tf.keras.initializers.Zeros(), trainable=False
+        )
+
         super().build(input_shape)
 
     # ------------------------------------------------------------- components
@@ -222,6 +313,81 @@ class AdaptiveKFzoolingV2(AdaptiveKFzooling):
         d = tf.reshape(d, [B, H, W, num_clusters])
         # softmax(-q log d) == d^-q / sum_l d_l^-q, without the float32 overflow.
         return tf.nn.softmax(-q * tf.math.log(d), axis=-1)
+
+    def _resolve_h_layer(self, h_batch, training):
+        """
+        Return the H_layer actually used this call, and update the EMA.
+
+        Training  -> use the current batch statistic (and fold it into the EMA).
+        Inference -> use the EMA, falling back to the batch value if the layer has
+                     never seen a training step (so an untrained layer still works).
+        """
+        if training is None:
+            training = False
+
+        if tf.is_tensor(training):
+            train_f = tf.cast(training, tf.float32)
+            do_assign = True
+        else:
+            train_f = tf.constant(1.0 if training else 0.0, dtype=tf.float32)
+            do_assign = bool(training)
+
+        # Read the state once, up front: everything below is computed from these
+        # snapshots so the result never depends on assign ordering.
+        h_prev = tf.convert_to_tensor(self.h_ema)
+        init_prev = tf.convert_to_tensor(self.ema_init)
+        populated = init_prev > 0.5
+
+        blended = tf.where(populated,
+                           self.ema_momentum * h_prev + (1.0 - self.ema_momentum) * h_batch,
+                           h_batch)
+        h_infer = tf.where(populated, h_prev, h_batch)
+        h_use = train_f * h_batch + (1.0 - train_f) * h_infer
+
+        if do_assign:
+            # No-ops when train_f == 0, so a tensor `training` stays correct.
+            self.h_ema.assign(train_f * blended + (1.0 - train_f) * h_prev)
+            self.ema_init.assign(tf.maximum(init_prev, train_f))
+
+        return h_use
+
+    def _k_soft(self, h_layer):
+        """K(t) = K_min + (K_max - K_min) * H_layer / log(K_max), clipped to range."""
+        span = float(self.k_max - self.k_min)
+        k = self.k_min + span * h_layer / tf.math.log(float(self.k_max))
+        return tf.clip_by_value(k, float(self.k_min), float(self.k_max))
+
+    def _soft_mask(self, k_soft):
+        """
+        mask_k = sigmoid((K(t) - offset - k) / T) for k = 0..K_max-1.
+
+        Monotonically decreasing in k, differentiable in K(t), and with the default
+        offset=0.5 it satisfies sum_k mask_k ~= K(t).
+        """
+        idx = tf.range(self.k_max, dtype=tf.float32)
+        T = tf.maximum(self.temperature, 1e-3)
+        return tf.sigmoid((k_soft - self.mask_offset - idx) / T)
+
+    def _normalize_masked_memberships(self, memberships, mask, eps):
+        """Apply ``mask`` while preserving a valid membership distribution.
+
+        Dividing by ``max(mass, eps)`` is not a safe guard here.  If the mask
+        removes the dominant cluster, the surviving mass can be positive but
+        smaller than ``eps``; the resulting memberships then sum to much less
+        than one.  For Mavg that can push ``p_map`` close to zero and make the
+        final ``1 / p_map`` power overflow.
+
+        Use an exact normalisation whenever the mass is numerically meaningful,
+        and fall back to the original (already normalised) memberships when it
+        is not.  The fallback also avoids gradients proportional to ``1/mass``
+        in the underflow regime.
+        """
+        masked = memberships * mask
+        mass = tf.reduce_sum(masked, axis=-1, keepdims=True)
+        has_mass = mass > tf.cast(eps, mass.dtype)
+        safe_mass = tf.where(has_mass, mass, tf.ones_like(mass))
+        normalized = masked / safe_mass
+        return tf.where(has_mass, normalized, memberships)
 
     def _location_mask(self, k_soft, memberships):
         """Return a per-position soft top-K mask.
@@ -291,6 +457,44 @@ class AdaptiveKFzoolingV2(AdaptiveKFzooling):
             return self._lp_mixture(inputs, u_pooled, p_k, eps)
 
         return self._lp_pool(inputs, self._route_p_map(u_pooled, p_k), eps)
+
+    def _route_p_map(self, u_pooled, p_k):
+        """
+        Eqs. 6/7 at output resolution: the exponent each pooling window uses.
+
+        Shape is (B,H,W,1) in the default scalar mode and (B,H,W,C) when
+        ``p_per_channel`` is on; _lp_pool broadcasts either.
+        """
+        if self.fzool_type == 'wavgf':
+            if self.p_per_channel:
+                return tf.einsum('bhwk,kc->bhwc', u_pooled, p_k)
+            return tf.reduce_sum(u_pooled * tf.reshape(p_k, (1, 1, 1, -1)),
+                                 axis=-1, keepdims=True)
+        gathered = tf.gather(p_k, tf.argmax(u_pooled, axis=-1))
+        return gathered if self.p_per_channel else gathered[..., tf.newaxis]
+
+    def _lp_pool(self, inputs, p_map, eps):
+        """Eq. 8: normalised Lp pooling, one exponent per output window."""
+        B = tf.shape(inputs)[0]
+        C = tf.shape(inputs)[3]
+
+        patches = tf.image.extract_patches(
+            images=inputs,
+            sizes=[1, self.pool_size[0], self.pool_size[1], 1],
+            strides=[1, self.strides[0], self.strides[1], 1],
+            rates=[1, 1, 1, 1],
+            padding=self.padding
+        )
+        out_H = tf.shape(patches)[1]
+        out_W = tf.shape(patches)[2]
+        window_size = self.pool_size[0] * self.pool_size[1]
+        patches = tf.reshape(patches, (B, out_H, out_W, window_size, C))
+
+        # (B,H,W,1) broadcasts over the channel axis; (B,H,W,C) selects per channel.
+        p_bcast = tf.expand_dims(p_map, axis=3)
+        x_pow = tf.pow(tf.abs(patches) + eps, p_bcast)
+        pooled = tf.reduce_mean(x_pow, axis=3)
+        return tf.pow(pooled + eps, 1.0 / p_map)
 
     def _lp_mixture(self, inputs, u_pooled, p_k, eps):
         """
@@ -369,22 +573,83 @@ class AdaptiveKFzoolingV2(AdaptiveKFzooling):
         """
         return 1.0 + 2.0 / self.current_q()
 
+    def current_h_layer(self):
+        """EMA of H_layer as a Python float (0.0 before the first training step)."""
+        return float(self.h_ema.numpy())
+
+    def current_k_soft(self):
+        """Continuous cluster budget K(t) implied by the current EMA."""
+        h = self.current_h_layer()
+        span = float(self.k_max - self.k_min)
+        k = self.k_min + span * h / np.log(float(self.k_max))
+        return float(np.clip(k, self.k_min, self.k_max))
+
+    def current_mask(self):
+        """The soft mask as a numpy array of shape (k_max,)."""
+        k_soft = self.current_k_soft()
+        idx = np.arange(self.k_max, dtype=np.float64)
+        T = max(float(self.temperature.numpy()), 1e-3)
+        return 1.0 / (1.0 + np.exp(-(k_soft - self.mask_offset - idx) / T))
+
+    def current_k_effective(self):
+        """sum_k mask_k -- how many clusters are actually switched on."""
+        return float(self.current_mask().sum())
+
     # -------------------------------------------------------------- freezing
 
     def freeze_k(self, k=None):
+        """
+        Bake a single integer K into the layer for deployment.
+
+        With no argument K is rounded from the EMA-derived K(t).  After freezing,
+        only the first K centers are used and the soft mask is bypassed entirely.
+        Returns the K that was set.
+
+        Only available in 'layer' mode: 'location' gives every position its own K
+        and 'none' has no mask to bake in.
+
+        Note: this changes the Python control flow inside `call`, so any already
+        traced `tf.function` (e.g. a cached `model.predict` graph) must be
+        re-traced.  Direct eager calls -- `model(x, training=False)` -- pick the
+        change up immediately.
+        """
         if self.mask_mode in ('location', 'none'):
             raise ValueError(
                 f"freeze_k() is not available with mask_mode='{self.mask_mode}'. "
                 "Use mask_mode='layer' when a single static K is required."
             )
-        return super().freeze_k(k)
+        if k is None:
+            k = int(np.clip(round(self.current_k_soft()), self.k_min, self.k_max))
+        k = int(k)
+        if not self.k_min <= k <= self.k_max:
+            raise ValueError(f"k must lie in [{self.k_min}, {self.k_max}], got {k}")
+        self.frozen_k = k
+        return k
+
+    def unfreeze_k(self):
+        """Return the layer to the adaptive (soft-mask) regime."""
+        self.frozen_k = None
 
     # --------------------------------------------------------------- config
 
     def get_config(self):
+        # `.m` is deliberately absent: it is derived from q here, and a learnable
+        # q leaves it stale.  Read current_m() instead.
         config = super().get_config().copy()
-        config.pop('m', None)  # m is derived from q here, not stored independently
         config.update({
+            'k_min': self.k_min,
+            'k_max': self.k_max,
+            'pool_size': self.pool_size,
+            'strides': self.strides,
+            'padding': self.padding,
+            'p_inits': self.p_inits,
+            'p_min': self.p_min,
+            'p_max': self.p_max,
+            'fzool_type': self.fzool_type,
+            'temperature': self.temperature_init,
+            'mask_offset': self.mask_offset,
+            'ema_momentum': self.ema_momentum,
+            'p_per_channel': self.p_per_channel,
             'q_init': self.q_init,
             'learnable_q': self.learnable_q,
             'q_min': self.q_min,

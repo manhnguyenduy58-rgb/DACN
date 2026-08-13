@@ -9,7 +9,7 @@ from ..pooling_layers import (
     Pzooling,
     Pfzooling,
     FuzzyPooling2D_FP,
-    AdaptiveKFzooling,
+    AdaptiveKFzoolingV2,
 )
 
 
@@ -54,10 +54,14 @@ def create_vgg16(input_shape, num_classes,
                                      pool_size=pool_size, strides=strides)
         elif pool_type == 'adaptivek':
             # Each stage gets its own layer instance, so each learns its own K.
-            return AdaptiveKFzooling(k_min=k_min, k_max=k_max,
-                                     fzool_type=fzool_type if fzool_type in ('wavgf', 'maxf') else 'wavgf',
-                                     m=m, temperature=temperature,
-                                     pool_size=pool_size, strides=strides)
+            # q = 2/(m-1) with a fixed q, no input normalisation and a per-layer
+            # mask is exactly the old AdaptiveKFzooling (verified bit-identical).
+            return AdaptiveKFzoolingV2(k_min=k_min, k_max=k_max,
+                                       fzool_type=fzool_type if fzool_type in ('wavgf', 'maxf') else 'wavgf',
+                                       q_init=2.0 / (m - 1.0), learnable_q=False,
+                                       mask_mode='layer', normalize_input=False,
+                                       temperature=temperature,
+                                       pool_size=pool_size, strides=strides)
         else:
             raise ValueError(f"Unsupported pool_type: {pool_type}")
 

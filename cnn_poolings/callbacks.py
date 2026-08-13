@@ -1,7 +1,7 @@
 import numpy as np
 import tensorflow as tf
 
-from .pooling_layers import AdaptiveKFzooling
+from .pooling_layers import AdaptiveKFzoolingV2
 
 
 class PMonitorCallback(tf.keras.callbacks.Callback):
@@ -29,13 +29,13 @@ class PMonitorCallback(tf.keras.callbacks.Callback):
 
 
 def _adaptive_k_layers(model):
-    """Every AdaptiveKFzooling layer in a model, in forward order."""
-    return [l for l in model.layers if isinstance(l, AdaptiveKFzooling)]
+    """Every AdaptiveKFzoolingV2 layer in a model, in forward order."""
+    return [l for l in model.layers if isinstance(l, AdaptiveKFzoolingV2)]
 
 
 class TemperatureAnnealing(tf.keras.callbacks.Callback):
     """
-    Curriculum for the soft-mask temperature T of AdaptiveKFzooling layers.
+    Curriculum for the soft-mask temperature T of AdaptiveKFzoolingV2 layers.
 
     Early in training a large T keeps the cluster gate soft, so gradients reach
     K(t) from every cluster and the layer can move its budget freely.  Annealing T
@@ -125,7 +125,7 @@ class AdaptiveKMonitor(tf.keras.callbacks.Callback):
 def initialize_centers_from_data(model, x, method='quantile', seed=None,
                                  max_samples=256, verbose=True):
     """
-    Seed every AdaptiveKFzooling layer's centers from the activations that
+    Seed every AdaptiveKFzoolingV2 layer's centers from the activations that
     actually reach it, instead of glorot_uniform.
 
     Why this matters: with fuzzifier m=2 the membership is u_k = d_k^-2/sum_l d_l^-2,
