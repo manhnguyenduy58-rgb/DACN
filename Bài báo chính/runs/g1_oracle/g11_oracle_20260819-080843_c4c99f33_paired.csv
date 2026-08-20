@@ -1,0 +1,4 @@
+arm,n_seeds,val_acc_mean,val_acc_std,d_mean,d_std,ci95_lo,ci95_hi,p_paired_t,p_wilcoxon,wins
+mavg,5,63.083,3.584,0.0,0.0,,,,,0
+oracle_conv,5,63.5,2.873,0.417,4.881,-5.644,6.478,0.8578,1.0,2
+oracle_global,5,63.219,1.508,0.136,3.616,-4.354,4.626,0.9371,0.625,1

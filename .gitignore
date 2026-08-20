@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.so
+
+# Kết quả thí nghiệm - ghi theo timestamp/seed, không đưa vào git
+*.h5
+*.keras
+*.ckpt
+checkpoints/
+
+# Môi trường
+.venv/
+venv/
+.env
+
+.DS_Store

@@ -1,0 +1,5 @@
+dataset,backbone,arm,seed,repeat,split_id,config_hash,mode,n_params,n_params_trainable,flops,val_acc,val_f1,best_val_acc,best_epoch,final_train_acc,epochs_run,converged,train_s,test_acc,test_f1
+mnist,lenet5,mavg,100,0,83d1439b8565,485c8d9c,screening,25338,25294,724462,50.0,46.89102564102564,50.0,2,60.18518805503845,2,True,2.7,nan,nan
+mnist,lenet5,dfkm,100,0,83d1439b8565,485c8d9c,screening,25340,25296,724462,50.0,46.84083889966243,50.0,2,60.00000238418579,2,True,2.9,nan,nan
+mnist,lenet5,dfkm_aux,100,0,83d1439b8565,485c8d9c,screening,25340,25296,743662,23.333333333333332,13.656321277289019,36.666667461395264,2,59.62963104248047,2,True,3.0,nan,nan
+mnist,lenet5,oracle_conv,100,0,83d1439b8565,485c8d9c,screening,25122,25078,558382,43.333333333333336,40.53571428571428,43.33333373069763,2,63.333332538604736,2,True,2.2,nan,nan

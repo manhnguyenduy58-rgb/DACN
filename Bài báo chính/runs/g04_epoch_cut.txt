@@ -1,0 +1,31 @@
+
+Per-run cut epoch (val_loss within 0.01 of its best from here on):
+
+ arm  seed  repeat  epochs_run  cut_epoch  best_epoch  final_val_acc
+mavg   100       0          50         36          43      64.226854
+mavg   100       1          50         48          48      62.675714
+mavg   100       2          50         38          38      61.948621
+mavg   101       0          50         39          43      58.991760
+mavg   102       0          50         41          41      60.445952
+mavg   103       0          50         36          36      63.499755
+mavg   104       0          50         37          37      64.663112
+mmax   100       0          50         38          38      62.869608
+mmax   100       1          50         42          42      63.354337
+mmax   100       2          50         35          49      58.700919
+mmax   101       0          50         47          47      65.099370
+mmax   102       0          50         36          38      65.777993
+mmax   103       0          50         47          47      59.767330
+mmax   104       0          50         37          37      63.063502
+
+Per arm:
+
+     cut_epoch     best_epoch     epochs_run    
+          mean max       mean max       mean max
+arm                                             
+mavg      39.3  48       40.9  48       50.0  50
+mmax      40.3  47       42.6  49       50.0  50
+
+Recommended --epochs: 47  (p90 over 14 runs, budget was 50)
+Compute saved per run: 6.0%
+
+  Applies only to this backbone/dataset/LR schedule.  Re-measure when any of them changes -- and cut on validation, never on test.
