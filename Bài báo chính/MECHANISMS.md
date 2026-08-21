@@ -207,3 +207,79 @@ run*, không phải *"tỷ lệ phân kỳ bằng 0"*.
 3/6 cơ chế đã dùng (E1, M1, M2) + E2 tính là biến thể của E1 (cùng layer, cờ
 `aux_loss_weight`) → **4/6**. Còn 2 khe. Thêm cơ chế ngoài danh sách phải hỏi
 trước và ghi lý do (`PROMPT.md` §0 điều kiện dừng).
+
+---
+
+## Đối chiếu dự đoán ↔ kết quả — sàng cơ chế G3 (2026-08-21)
+
+Đo trên validation, Imagenette / mini_alexnet, n=12 seed (100–111), 70/108 run.
+Dừng trước n=18 theo yêu cầu người dùng. Test vẫn khoá, chưa mở lần nào.
+
+| cơ chế | dự đoán đăng ký trước | thực đo (vs `mavg`) | phán quyết |
+|---|---|---|---|
+| **E1** `dfkm` | Δ ∈ [−0.5, +0.5] pp | **+0.881** CI[−1.36, +3.12] | ✅ đúng khoảng lớn — nhỉnh trên biên, CI chứa 0 |
+| **E2** `dfkm_aux` | Δ ∈ [−1.0, +0.5] pp | **−8.947** CI[−11.65, −6.25] | ❌ **SAI về độ lớn** — lệch ~9 pp ngoài khoảng |
+| **M1** `m1_affine` | Δ ∈ [−0.3, +1.0] pp | **−0.172** CI[−2.91, +2.57] | ✅ đúng |
+| **M2** `m2_spatial` | Δ ∈ [0, +3.0] pp, kỳ vọng +1.0 | **−2.600** CI[−5.96, +0.76] | ❌ **SAI về dấu** — dự đoán dương, thực đo âm |
+
+Hai trong bốn dự đoán sai. Giữ nguyên văn dự đoán gốc phía trên, không sửa cho khớp.
+
+### E2 sai vì sao — và tôi đã đọc sai chẩn đoán của chính mình
+
+Overfit gap (`train − val`): `dfkm_aux` = **45.01**, mọi arm khác ≈ 34–38. Loss
+phân cụm phụ (β = 0.1) kéo biểu diễn đi phục vụ mục tiêu phân cụm thay vì phân loại.
+
+Chẩn đoán §8.3 trước G3 đã cho thấy aux loss nâng `‖grad centers‖` từ ~7e-6 lên
+~9e-2 (~1.3e4×). Tôi đọc con số đó là *"cơ chế được kích hoạt thành công"* và
+đăng ký Δ ∈ [−1.0, +0.5]. Cách đọc đúng: gradient từ nhánh phụ **lớn hơn bốn bậc
+độ lớn** so với nhánh chính — đó không phải kích hoạt, đó là áp đảo. Dấu hiệu đã
+nằm sẵn trong dữ liệu trước khi chạy G3; lỗi là ở diễn giải, không phải ở đo đạc.
+
+### M2 sai về dấu
+
+M2 định tuyến trọng số không gian (`w_k` khởi tạo `1/|Ω|`, dấu tự do, bỏ qua
+nhánh Lp). Kỳ vọng +1.0 pp vì nó là cơ chế **duy nhất** trong bốn cơ chế thoát
+được trần §8.3 — đầu ra không còn là tổ hợp lồi của `p_k` nên không bị kẹt trong
+`[min p_k, max p_k]`. Thực đo −2.60 pp: thoát trần nhưng thoát sai hướng. Với
++123 tham số cho toàn mạng, không đủ dung lượng để học định tuyến có ích, trong
+khi đã đánh mất bias quy nạp của trung bình/cực đại.
+
+### Hệ quả cho câu hỏi gốc (vấn đề `m` cố định)
+
+Bốn mảnh bằng chứng độc lập, cùng một hướng:
+
+1. **G1** — quét `m ∈ [1.5, 5]`: accuracy đổi **0.54 pp**, nhỏ hơn `σ_seed = 2.5 pp`
+2. **G1** — phân kỳ **0/30** ở mọi `m` kể cả `m = 1.1` (dự đoán mất ổn định: sai)
+3. **§8.3** — `‖grad λ_raw‖` ≈ 1e-7 khi β = 0: λ là **hằng số trá hình**, gradient không chạm tới
+4. **G3** — thay `m` cố định bằng λ học được: **+0.88 pp**, CI chứa 0
+
+**Kết luận: `m = 2.0` cố định không phải nút thắt hiệu năng của kiến trúc này.**
+Ràng buộc thật là trần §8.3 — `p_map = Σ u_k·p_k` là tổ hợp lồi nên mọi `M_p(x)`
+kẹt trong `[min(x), max(x)]`, bất kể membership tính thế nào. Cải tiến cơ chế
+membership (E1, E2) không thể vượt trần đó; cơ chế vượt được trần (M2) lại thiếu
+dung lượng để tận dụng.
+
+Sửa `m` là sửa đúng thứ bài báo gốc nêu ra, nhưng thứ đó không phải chỗ đang giới hạn.
+
+### Điều kiện vào G4
+
+Tiêu chí đăng ký trước: CI95 loại trừ 0 so với **cả hai** baseline (`mavg` và `mmax`).
+
+| arm | vs `mavg` | vs `mmax` | đủ điều kiện |
+|---|---|---|---|
+| `dfkm` | CI chứa 0 | **CI loại trừ 0** (+2.24) | ❌ chỉ 1/2 |
+| `m1_affine` | CI chứa 0 | CI chứa 0 | ❌ |
+| `m2_spatial` | CI chứa 0 | CI chứa 0 | ❌ |
+| `dfkm_aux` | CI loại trừ 0 (**âm**) | CI loại trừ 0 (**âm**) | ❌ thua |
+
+**Không arm nào đủ điều kiện.** Theo `PROMPT.md` §10 đây là kết quả âm hợp lệ —
+báo cáo arm tốt nhất kèm CI và dừng, không mở rộng phạm vi để tìm thứ khác thắng.
+
+Lưu ý về cỡ mẫu: n = 18 được chọn cho `Δ = 3 pp` (`σ_paired = 4.46 pp`). `dfkm`
+đang ở +0.88 pp — chạy nốt 6 seed còn lại **sẽ không** đưa nó qua ngưỡng, chỉ làm
+CI hẹp lại quanh một hiệu ứng vốn nhỏ.
+
+## Hạn mức (cập nhật)
+
+4/6 khe đã dùng (E1, E2, M1, M2). Còn 2 khe — **không dùng tiếp** trong ngân sách
+hiện tại: kết quả âm đã đủ rõ và §10 cấm mở rộng phạm vi để săn kết quả dương.

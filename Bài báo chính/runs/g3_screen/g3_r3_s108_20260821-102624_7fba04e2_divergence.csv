@@ -1,0 +1,4 @@
+arm,runs,diverged,rate,ci95_lo,ci95_hi,p_fisher
+dfkm_aux,1,0,0.0,0.0,0.975,1.0
+m1_affine,1,0,0.0,0.0,0.975,
+m2_spatial,1,0,0.0,0.0,0.975,1.0

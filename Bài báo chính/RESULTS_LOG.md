@@ -324,8 +324,120 @@ là **sai**, do tính thiếu chi phí của `mmax`. Đo thật trên chính swe
 
 → ~65 phút/seed × 18 seed ≈ **19-20 GPU-h** cho G3.
 
+**Sự cố 2026-08-20 ~14:40 — máy bị tắt, mất tiến trình lần thứ hai.** WSL restart
+(uptime về 0), process G3 chết. **Dữ liệu an toàn**: 11/108 run đã ghi CSV trước
+đó (CSV ghi tăng dần sau *từng* run, không đợi cuối sweep — thiết kế này đã cứu
+dữ liệu hai lần).
+
+Trạng thái khi mất: seed 100 đủ 6 arm; seed 101 thiếu đúng `m2_spatial`; seed
+102-117 chưa chạy. Khôi phục bằng `orchestrate_g3_resume.sh` — **chỉ chạy phần
+còn thiếu**, không chạy lại 11 run đã có, `--out-prefix` khác để không ghi đè
+(`g3_resume_s101`, `g3_resume_rest`); gộp CSV khi phân tích.
+
+Đã tạo checkpoint git trước khi khởi động lại.
+
 Tổng ngân sách dự kiến: G0.3+G1 (~10h) + G3 (~20h) + G4 (~15-25h) = **45-55h**,
 vẫn dưới `B = 60 GPU-h` nhưng sát trần. `mmax` một mình chiếm ~6.3h của G3 dù chỉ
 đóng vai baseline. **Quyết định (người dùng duyệt 2026-08-20): giữ nguyên 6 arm ×
 18 seed**, chấp nhận ~20h — đổi lại có dữ liệu `mmax` trên validation để đối chiếu
 và không phải khởi động lại sweep.
+
+---
+
+## G3 — Sàng cơ chế (dừng ở n=12/18)
+
+**Ngày:** 2026-08-20 → 2026-08-21. **Chế độ:** `screening` (test khoá, chưa mở lần nào).
+**Đo trên:** validation, Imagenette / mini_alexnet, 47 epoch, `split_id=24187504dfce`.
+**Trạng thái:** 70/108 run. Seed 100–111 đủ 6 arm. Dừng theo yêu cầu người dùng
+lúc 16:30 ngày 21/08, chưa đạt n=18 đã đăng ký.
+
+### Kết quả ghép cặp (n=12 seed)
+
+Vs `mavg`:
+
+| arm | Δ (pp) | CI95 | p | thắng |
+|---|---|---|---|---|
+| `dfkm` | +0.881 | [−1.356, +3.117] | 0.4047 | 7/12 |
+| `m1_affine` | −0.172 | [−2.910, +2.567] | 0.8916 | 7/11 |
+| `mmax` | −1.357 | [−4.224, +1.510] | 0.3198 | 6/12 |
+| `m2_spatial` | −2.600 | [−5.963, +0.763] | 0.1157 | 4/11 |
+| `dfkm_aux` | **−8.947** | **[−11.650, −6.245]** | **0.0000** | **0/12** |
+
+Vs `mmax`:
+
+| arm | Δ (pp) | CI95 | p | thắng |
+|---|---|---|---|---|
+| `dfkm` | **+2.238** | **[+0.404, +4.072]** | **0.0212** | 8/12 |
+| `m1_affine` | +1.234 | [−1.173, +3.641] | 0.2800 | 6/11 |
+| `m2_spatial` | −1.194 | [−2.977, +0.589] | 0.1665 | 3/11 |
+| `dfkm_aux` | **−7.590** | **[−9.601, −5.580]** | **0.0000** | **0/12** |
+
+Phân kỳ: **0/70** trên mọi arm.
+
+### Chi phí
+
+| arm | params (+vs mavg) | FLOPs | train_s | ×mavg |
+|---|---|---|---|---|
+| `mavg` | 2,742,824 | 161,108,490 | 527.5 s | 1.00× |
+| `mmax` | +0 | +0.00% | 1314.2 s | **2.49×** |
+| `dfkm` | **+3** | **+0.00%** | 677.8 s | 1.28× |
+| `dfkm_aux` | +3 | +0.03% | 697.1 s | 1.32× |
+| `m1_affine` | +8,963 | +0.75% | 682.4 s | 1.29× |
+| `m2_spatial` | +123 | −0.16% | 667.2 s | 1.26× |
+
+`train_s` là thời gian tường, **bao gồm XLA compile** (3–5 phút mỗi lần đổi arm,
+gần một nửa run). Không phải thước đo sạch của tốc độ mô hình; FLOPs/params mới là.
+Chênh 28% của `dfkm` chủ yếu từ compile: `softmax(−d²/λ)` sinh thêm kernel Triton
+với tràn thanh ghi (36 KB spill). Sau compile, mỗi epoch ~4 s như nhau ở mọi arm.
+15/70 run khôi phục từ `_epochs.csv` không có `train_s`, đã loại khỏi thống kê thời gian.
+
+### Đối chiếu dự đoán đăng ký trước
+
+| cơ chế | dự đoán (MECHANISMS.md) | thực đo | phán quyết |
+|---|---|---|---|
+| E1 `dfkm` | Δ ∈ [−0.5, +0.5] | +0.88 | **đúng khoảng lớn** — nhỉnh trên biên, CI vẫn chứa 0 |
+| E2 `dfkm_aux` | Δ ∈ [−1.0, +0.5] | **−8.95** | **SAI về độ lớn** — lệch ~9 pp ngoài khoảng |
+| M1 `m1_affine` | Δ ∈ [−0.3, +1.0] | −0.17 | **đúng** |
+| M2 `m2_spatial` | Δ ∈ [0, +3.0], kỳ vọng +1.0 | −2.60 | **SAI về dấu** — dự đoán dương, thực đo âm |
+
+Hai trong bốn dự đoán sai. Ghi lại nguyên trạng, không sửa dự đoán cho khớp.
+
+**E2 sai vì sao:** overfit gap `dfkm_aux` = 45.01 so với ~35 của mọi arm khác.
+Loss phân cụm phụ (β=0.1) kéo biểu diễn phục vụ mục tiêu phân cụm thay vì phân
+loại. Chẩn đoán §8.3 trước đó cho thấy aux loss nâng `‖grad centers‖` từ ~7e-6
+lên ~9e-2 (~1.3e4×) — tôi đã đọc đó là "cơ chế được kích hoạt", nhưng nó thực ra
+là cảnh báo rằng tín hiệu phụ áp đảo tín hiệu chính.
+
+### Kết luận
+
+**Không arm nào đủ điều kiện vào G4.** Tiêu chí đăng ký: CI95 loại trừ 0 vs **cả
+hai** baseline. `dfkm` chỉ vượt `mmax`, không vượt `mavg`.
+
+**Về vấn đề m cố định.** Bằng chứng tích luỹ chỉ về một hướng:
+- G1: quét m ∈ [1.5, 5] → accuracy đổi 0.54 pp, nhỏ hơn σ_seed = 2.5 pp
+- G1: phân kỳ 0/30 ở mọi m kể cả m=1.1 — dự đoán mất ổn định ở m nhỏ **sai**
+- §8.3: `‖grad λ_raw‖` ~1e-7 khi β=0 — λ là **hằng số trá hình**, gradient không chạm tới
+- G3: thay m cố định bằng λ học được → +0.88 pp, CI chứa 0
+
+**m = 2.0 cố định không phải nút thắt hiệu năng của kiến trúc này.** Trần §8.3 mới
+là ràng buộc thật: `p_map` là tổ hợp lồi nên kẹt trong `[min p_k, max p_k]`, và
+không cơ chế membership nào thoát ra được. Sửa m là sửa đúng thứ bài báo gốc nêu,
+nhưng thứ đó không phải chỗ đang giới hạn.
+
+Theo §10, đây là **kết quả âm hợp lệ**. Không mở rộng phạm vi để tìm thứ khác thắng.
+
+### Sự cố kỹ thuật (ghi để tái lập)
+
+`orchestrate_g3_r3.sh` `cd` vào thư mục gốc thay vì `runs/`, nên runner ghi CSV
+sai chỗ. Cơ chế dọn file tôi thêm vào watchdog làm **mất dữ liệu hai lần**:
+`mv -n` khiến run mới kẹt ở gốc (runner tạo lại file sau mỗi lần dọn); `mv -f`
+ghi đè bản đầy đủ bằng bản mới ít dòng hơn (bản ở gốc **không** tích luỹ).
+Bộ đếm tụt 62 → 55.
+
+Khôi phục toàn bộ qua `recover_109.py`: `_epochs.csv` không bị ảnh hưởng và giữ
+đủ 47 epoch mỗi run, đủ để dựng lại các dòng `_runs.csv`. `val_acc` khớp chính
+xác giá trị đọc được trước khi mất. Hai cột `val_f1`/`train_s` không suy ra được
+nên để trống thay vì điền số bịa.
+
+**Bài học:** watchdog chỉ nên quan sát, không được sửa dữ liệu nó đang giám sát.
+Việc hợp nhất phải làm một lần sau khi runner kết thúc.

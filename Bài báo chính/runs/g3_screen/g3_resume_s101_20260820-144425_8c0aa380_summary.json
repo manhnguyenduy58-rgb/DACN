@@ -1,0 +1,97 @@
+{
+  "tag": "g3_resume_s101_20260820-144425_8c0aa380",
+  "args": {
+    "backbone": "mini_alexnet",
+    "dataset": "imagenette",
+    "split_mode": "official",
+    "mode": "screening",
+    "arms": [
+      "m2_spatial"
+    ],
+    "baseline": "m2_spatial",
+    "seeds": [
+      101
+    ],
+    "repeats": 1,
+    "allow_any_seeds": false,
+    "num_clusters": 10,
+    "m": 2.0,
+    "p_init": "default",
+    "p_lo": 1.0,
+    "p_hi": 4.0,
+    "epochs": 47,
+    "batch_size": 32,
+    "lr": 0.0004,
+    "lr_schedule": "fixed",
+    "early_stop_patience": 0,
+    "label_smoothing": 0.25,
+    "deterministic": false,
+    "data_fraction": 1.0,
+    "out_prefix": "g3_resume_s101"
+  },
+  "split_id": "24187504dfce",
+  "config_hash": "8c0aa380",
+  "resolved_arms": {
+    "m2_spatial": {
+      "kind": "dfkm",
+      "membership_mode": "entropy",
+      "scale_norm": "mean",
+      "output_mode": "spatial",
+      "arm": "m2_spatial",
+      "num_clusters": 10,
+      "m": 2.0,
+      "p_inits": null
+    }
+  },
+  "runs": [
+    {
+      "dataset": "imagenette",
+      "backbone": "mini_alexnet",
+      "arm": "m2_spatial",
+      "seed": 101,
+      "repeat": 0,
+      "split_id": "24187504dfce",
+      "config_hash": "8c0aa380",
+      "mode": "screening",
+      "n_params": 2742947,
+      "n_params_trainable": 2742021,
+      "flops": 160848650,
+      "val_acc": 61.90014541929229,
+      "val_f1": 61.31626503995269,
+      "best_val_acc": 67.03829169273376,
+      "best_epoch": 39,
+      "final_train_acc": 97.80659079551697,
+      "epochs_run": 47,
+      "converged": true,
+      "train_s": 705.0,
+      "test_acc": NaN,
+      "test_f1": NaN
+    }
+  ],
+  "paired": [
+    {
+      "arm": "m2_spatial",
+      "n_seeds": 1,
+      "val_acc_mean": 61.9,
+      "val_acc_std": NaN,
+      "d_mean": 0.0,
+      "d_std": NaN,
+      "ci95_lo": NaN,
+      "ci95_hi": NaN,
+      "p_paired_t": NaN,
+      "p_wilcoxon": NaN,
+      "wins": 0
+    }
+  ],
+  "divergence": [
+    {
+      "arm": "m2_spatial",
+      "runs": 1,
+      "diverged": 0,
+      "rate": 0.0,
+      "ci95_lo": 0.0,
+      "ci95_hi": 0.975,
+      "p_fisher": NaN
+    }
+  ]
+}

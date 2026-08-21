@@ -1,0 +1,17 @@
+dataset,backbone,arm,seed,repeat,split_id,config_hash,mode,n_params,n_params_trainable,flops,val_acc,val_f1,best_val_acc,best_epoch,final_train_acc,epochs_run,converged,train_s,test_acc,test_f1
+imagenette,mini_alexnet,m2_spatial,110,0,24187504dfce,72792463,screening,2742947,2742021,160848650,54.04750363548231,56.06797631047912,66.8444037437439,41,97.60057926177979,47,True,624.3,nan,nan
+imagenette,mini_alexnet,dfkm,109,0,24187504dfce,,screening,,,,64.37227129936218,,66.40814542770386,29,97.93989062309265,47,True,,nan,nan
+imagenette,mini_alexnet,dfkm_aux,109,0,24187504dfce,,screening,,,,54.532235860824585,,56.37421011924744,31,98.96994829177856,47,True,,nan,nan
+imagenette,mini_alexnet,m1_affine,109,0,24187504dfce,,screening,,,,65.4386818408966,,66.02035760879517,18,97.64905571937561,47,True,,nan,nan
+imagenette,mini_alexnet,m2_spatial,109,0,24187504dfce,,screening,,,,60.688316822052,,65.34173488616943,32,97.00678586959839,47,True,,nan,nan
+imagenette,mini_alexnet,mavg,109,0,24187504dfce,,screening,,,,62.09403872489929,,65.82646369934082,29,97.28550910949707,47,True,,nan,nan
+imagenette,mini_alexnet,mmax,109,0,24187504dfce,,screening,,,,62.38487362861633,,66.4566159248352,17,97.67329096794128,47,True,,nan,nan
+imagenette,mini_alexnet,dfkm,110,0,24187504dfce,,screening,,,,64.46921825408936,,66.60203337669373,22,98.02471995353699,47,True,,nan,nan
+imagenette,mini_alexnet,dfkm_aux,110,0,24187504dfce,,screening,,,,54.19292449951172,,57.44062066078186,31,98.9093542098999,47,True,,nan,nan
+imagenette,mini_alexnet,m1_affine,110,0,24187504dfce,,screening,,,,57.73146152496338,,68.44401359558105,28,98.42462539672852,47,True,,nan,nan
+imagenette,mini_alexnet,mavg,110,0,24187504dfce,,screening,,,,67.66844391822815,,67.66844391822815,47,97.79447317123413,47,True,,nan,nan
+imagenette,mini_alexnet,mmax,110,0,24187504dfce,,screening,,,,60.73679327964783,,67.08676815032959,26,98.03683757781982,47,True,,nan,nan
+imagenette,mini_alexnet,mavg,111,0,24187504dfce,,screening,,,,62.82113194465637,,66.6989803314209,27,98.59427809715271,47,True,,nan,nan
+imagenette,mini_alexnet,dfkm,111,0,24187504dfce,,screening,,,,61.80319786071777,,67.57149696350098,32,98.2064962387085,47,True,,nan,nan
+imagenette,mini_alexnet,dfkm_aux,111,0,24187504dfce,,screening,,,,55.74406385421753,,58.361607789993286,38,98.84876608848572,47,True,,nan,nan
+imagenette,mini_alexnet,mmax,111,0,24187504dfce,,screening,,,,61.99709177017212,,67.6199734210968,25,97.93989062309265,47,True,,nan,nan
