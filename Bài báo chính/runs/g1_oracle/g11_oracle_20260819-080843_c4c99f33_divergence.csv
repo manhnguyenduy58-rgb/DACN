@@ -1,4 +1,0 @@
-arm,runs,diverged,rate,ci95_lo,ci95_hi,p_fisher
-mavg,5,0,0.0,0.0,0.5218,
-oracle_conv,5,0,0.0,0.0,0.5218,1.0
-oracle_global,5,0,0.0,0.0,0.5218,1.0

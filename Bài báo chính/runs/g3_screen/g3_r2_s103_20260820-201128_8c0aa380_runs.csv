@@ -1,2 +1,0 @@
-dataset,backbone,arm,seed,repeat,split_id,config_hash,mode,n_params,n_params_trainable,flops,val_acc,val_f1,best_val_acc,best_epoch,final_train_acc,epochs_run,converged,train_s,test_acc,test_f1
-imagenette,mini_alexnet,m2_spatial,103,0,24187504dfce,8c0aa380,screening,2742947,2742021,160848650,59.137178865729524,59.4844330114096,66.8444037437439,34,97.22491502761841,47,True,737.5,nan,nan

@@ -301,143 +301,153 @@ trong `PROMPT.md` §4a (bộ nhớ `O(K·window·C)`) — vì nó bỏ hẳn nh�
 (`extract_patches` vẫn có sẵn, chỉ thay `logsumexp` bằng một tích vô hướng).
 Params thêm khớp đăng ký: M1 `+8.963` (≈`2KC`), M2 `+123` (≈`K·|Ω|`).
 
-## G3 — Sàng cơ chế 🔄 đang chạy (bắt đầu 2026-08-20 08:49)
+## G3 — Sàng cơ chế (dữ liệu đã xoá 2026-08-22)
 
-6 arm × **18 seed** (`100..117`, n chốt ở §0.3 cho Δ=3pp) = **108 run**,
-`--epochs 47`, chế độ sàng (**test bị xoá khỏi bộ nhớ, chỉ nhìn validation**).
+6 arm × 12 seed (70/108 run) đã chạy 2026-08-20 → 21 rồi **dừng theo yêu cầu**;
+toàn bộ CSV, log và bảng kết quả **đã xoá khỏi thư mục làm việc** ngày 2026-08-22
+theo yêu cầu người dùng.
 
-Arms: `mavg`, `mmax` (baseline), `dfkm` (E1), `dfkm_aux` (E2, β=0.1),
-`m1_affine` (M1), `m2_spatial` (M2).
+Dữ liệu còn nguyên trong commit `dde9628` (\"G3: sàng 4 cơ chế DFKM, kết quả âm ở
+n=12/18\"). Khôi phục:
 
-Theo kết luận G1, **chỉ M1/M2 có cửa về accuracy**; E1/E2 chạy kèm để đo cơ chế
-(entropy `u`, ‖grad centers‖, `λ` có dịch chuyển không) chứ không kỳ vọng
-accuracy.
+```
+git checkout dde9628 -- \"Bài báo chính/runs/g3_screen\"
+git show dde9628:\"Bài báo chính/RESULTS_LOG.md\"     # bảng kết quả nguyên văn
+```
 
-**Ngân sách — ước tính hiệu chỉnh sau 2 run đầu.** Ước tính ban đầu 9-11 GPU-h
-là **sai**, do tính thiếu chi phí của `mmax`. Đo thật trên chính sweep này:
+Các mục phía trên (§8.3, G1.1, G1.2, pre-flight VRAM) **không bị ảnh hưởng** —
+dữ liệu và kết luận của chúng vẫn còn trên đĩa.
 
-| arm | train_s/run |
-|---|---:|
-| `mavg` | 522 s |
-| `mmax` | **1268 s** (2.4× `mavg`) |
-| còn lại (ước) | ~530 s |
 
-→ ~65 phút/seed × 18 seed ≈ **19-20 GPU-h** cho G3.
+## A — Adaptive loss, nửa còn lại của DFKM ✅ 2026-08-22 (0 GPU-h)
 
-**Sự cố 2026-08-20 ~14:40 — máy bị tắt, mất tiến trình lần thứ hai.** WSL restart
-(uptime về 0), process G3 chết. **Dữ liệu an toàn**: 11/108 run đã ghi CSV trước
-đó (CSV ghi tăng dần sau *từng* run, không đợi cuối sweep — thiết kế này đã cứu
-dữ liệu hai lần).
+Ba arm theo yêu cầu, tạo thành 2×2 với `mavg`: trục fuzzifier (`m` vs `λ`) × trục
+hình học khoảng cách (`d²` vs `φ_δ`).
 
-Trạng thái khi mất: seed 100 đủ 6 arm; seed 101 thiếu đúng `m2_spatial`; seed
-102-117 chưa chạy. Khôi phục bằng `orchestrate_g3_resume.sh` — **chỉ chạy phần
-còn thiếu**, không chạy lại 11 run đã có, `--out-prefix` khác để không ghi đè
-(`g3_resume_s101`, `g3_resume_rest`); gộp CSV khi phân tích.
-
-Đã tạo checkpoint git trước khi khởi động lại.
-
-Tổng ngân sách dự kiến: G0.3+G1 (~10h) + G3 (~20h) + G4 (~15-25h) = **45-55h**,
-vẫn dưới `B = 60 GPU-h` nhưng sát trần. `mmax` một mình chiếm ~6.3h của G3 dù chỉ
-đóng vai baseline. **Quyết định (người dùng duyệt 2026-08-20): giữ nguyên 6 arm ×
-18 seed**, chấp nhận ~20h — đổi lại có dữ liệu `mmax` trên validation để đối chiếu
-và không phải khởi động lại sweep.
-
----
-
-## G3 — Sàng cơ chế (dừng ở n=12/18)
-
-**Ngày:** 2026-08-20 → 2026-08-21. **Chế độ:** `screening` (test khoá, chưa mở lần nào).
-**Đo trên:** validation, Imagenette / mini_alexnet, 47 epoch, `split_id=24187504dfce`.
-**Trạng thái:** 70/108 run. Seed 100–111 đủ 6 arm. Dừng theo yêu cầu người dùng
-lúc 16:30 ngày 21/08, chưa đạt n=18 đã đăng ký.
-
-### Kết quả ghép cặp (n=12 seed)
-
-Vs `mavg`:
-
-| arm | Δ (pp) | CI95 | p | thắng |
-|---|---|---|---|---|
-| `dfkm` | +0.881 | [−1.356, +3.117] | 0.4047 | 7/12 |
-| `m1_affine` | −0.172 | [−2.910, +2.567] | 0.8916 | 7/11 |
-| `mmax` | −1.357 | [−4.224, +1.510] | 0.3198 | 6/12 |
-| `m2_spatial` | −2.600 | [−5.963, +0.763] | 0.1157 | 4/11 |
-| `dfkm_aux` | **−8.947** | **[−11.650, −6.245]** | **0.0000** | **0/12** |
-
-Vs `mmax`:
-
-| arm | Δ (pp) | CI95 | p | thắng |
-|---|---|---|---|---|
-| `dfkm` | **+2.238** | **[+0.404, +4.072]** | **0.0212** | 8/12 |
-| `m1_affine` | +1.234 | [−1.173, +3.641] | 0.2800 | 6/11 |
-| `m2_spatial` | −1.194 | [−2.977, +0.589] | 0.1665 | 3/11 |
-| `dfkm_aux` | **−7.590** | **[−9.601, −5.580]** | **0.0000** | **0/12** |
-
-Phân kỳ: **0/70** trên mọi arm.
-
-### Chi phí
-
-| arm | params (+vs mavg) | FLOPs | train_s | ×mavg |
-|---|---|---|---|---|
-| `mavg` | 2,742,824 | 161,108,490 | 527.5 s | 1.00× |
-| `mmax` | +0 | +0.00% | 1314.2 s | **2.49×** |
-| `dfkm` | **+3** | **+0.00%** | 677.8 s | 1.28× |
-| `dfkm_aux` | +3 | +0.03% | 697.1 s | 1.32× |
-| `m1_affine` | +8,963 | +0.75% | 682.4 s | 1.29× |
-| `m2_spatial` | +123 | −0.16% | 667.2 s | 1.26× |
-
-`train_s` là thời gian tường, **bao gồm XLA compile** (3–5 phút mỗi lần đổi arm,
-gần một nửa run). Không phải thước đo sạch của tốc độ mô hình; FLOPs/params mới là.
-Chênh 28% của `dfkm` chủ yếu từ compile: `softmax(−d²/λ)` sinh thêm kernel Triton
-với tràn thanh ghi (36 KB spill). Sau compile, mỗi epoch ~4 s như nhau ở mọi arm.
-15/70 run khôi phục từ `_epochs.csv` không có `train_s`, đã loại khỏi thống kê thời gian.
-
-### Đối chiếu dự đoán đăng ký trước
-
-| cơ chế | dự đoán (MECHANISMS.md) | thực đo | phán quyết |
+| arm | membership | distance | trạng thái |
 |---|---|---|---|
-| E1 `dfkm` | Δ ∈ [−0.5, +0.5] | +0.88 | **đúng khoảng lớn** — nhỉnh trên biên, CI vẫn chứa 0 |
-| E2 `dfkm_aux` | Δ ∈ [−1.0, +0.5] | **−8.95** | **SAI về độ lớn** — lệch ~9 pp ngoài khoảng |
-| M1 `m1_affine` | Δ ∈ [−0.3, +1.0] | −0.17 | **đúng** |
-| M2 `m2_spatial` | Δ ∈ [0, +3.0], kỳ vọng +1.0 | −2.60 | **SAI về dấu** — dự đoán dương, thực đo âm |
+| **E1** `dfkm` | entropy `λ` | `d²` | đã có, n=12: **+0.88 pp** vs `mavg`, **+2.24 pp** vs `mmax` |
+| **A1** `adaptive` | fcm `m` | `φ_δ(d̃)` | mới cài |
+| **A2** `dfkm_adaptive` | entropy `λ` | `φ_δ(d̃)` | mới cài — cả hai nửa DFKM |
 
-Hai trong bốn dự đoán sai. Ghi lại nguyên trạng, không sửa dự đoán cho khớp.
+Cài trong [dfkm_pooling.py](cnn_poolings/pooling_layers/dfkm_pooling.py) qua cờ
+`distance_mode` + `delta`; đăng ký arm trong
+[run_pooling_experiment.py](cnn_poolings/scripts/run_pooling_experiment.py).
+`test_dfkm_pooling` **26/26 pass** (23 cũ không hồi quy + 3 mới).
 
-**E2 sai vì sao:** overfit gap `dfkm_aux` = 45.01 so với ~35 của mọi arm khác.
-Loss phân cụm phụ (β=0.1) kéo biểu diễn phục vụ mục tiêu phân cụm thay vì phân
-loại. Chẩn đoán §8.3 trước đó cho thấy aux loss nâng `‖grad centers‖` từ ~7e-6
-lên ~9e-2 (~1.3e4×) — tôi đã đọc đó là "cơ chế được kích hoạt", nhưng nó thực ra
-là cảnh báo rằng tín hiệu phụ áp đảo tín hiệu chính.
+**Nesting đo thật:** `δ→∞` cho A1 ≡ `mavg` (sai khác 2.4e-7) và A2 ≡ `dfkm`
+(6.0e-8) ở float32. Nên hiệu ghép cặp quy về đúng `δ`, không về điểm khởi đầu khác.
 
-### Kết luận
+**`φ_δ` áp lên `d̃ = d/√(mean_k d²)`, không lên `d` thô** — vì `φ(αd) ≠ α²φ(d)`, áp lên
+`d` thô sẽ dựng lại đúng cái trôi mà `scale_norm='mean'` sinh ra để khử, và `δ` sẽ đổi
+nghĩa giữa các tầng. Bất biến tỉ lệ đo được 8.9e-8 ở cả hai mode.
 
-**Không arm nào đủ điều kiện vào G4.** Tiêu chí đăng ký: CI95 loại trừ 0 vs **cả
-hai** baseline. `dfkm` chỉ vượt `mmax`, không vượt `mavg`.
+### Giai đoạn A — cổng chặn cơ chế: **THẤT BẠI như đăng ký**
 
-**Về vấn đề m cố định.** Bằng chứng tích luỹ chỉ về một hướng:
-- G1: quét m ∈ [1.5, 5] → accuracy đổi 0.54 pp, nhỏ hơn σ_seed = 2.5 pp
-- G1: phân kỳ 0/30 ở mọi m kể cả m=1.1 — dự đoán mất ổn định ở m nhỏ **sai**
-- §8.3: `‖grad λ_raw‖` ~1e-7 khi β=0 — λ là **hằng số trá hình**, gradient không chạm tới
-- G3: thay m cố định bằng λ học được → +0.88 pp, CI chứa 0
+`python -m cnn_poolings.scripts.diagnose_adaptive`. Ngoại lai = 1% ô pooled × 10×,
+xa **76.9×** trong `d²` thô. Đo tỉ lệ `‖grad centers‖` ngoại lai/sạch:
 
-**m = 2.0 cố định không phải nút thắt hiệu năng của kiến trúc này.** Trần §8.3 mới
-là ràng buộc thật: `p_map` là tổ hợp lồi nên kẹt trong `[min p_k, max p_k]`, và
-không cơ chế membership nào thoát ra được. Sửa m là sửa đúng thứ bài báo gốc nêu,
-nhưng thứ đó không phải chỗ đang giới hạn.
+| | plain | `δ=1` | `δ=0.1` | dự đoán |
+|---|---:|---:|---:|---|
+| `scale_norm='mean'` | **1.11** | 1.10 | **1.10** | giảm ≥20% → **sai** |
+| chuẩn hoá toàn cục | **104.80** | 14.28 | **9.77** | — (−90.7%) |
 
-Theo §10, đây là **kết quả âm hợp lệ**. Không mở rộng phạm vi để tìm thứ khác thắng.
+**Adaptive loss làm đúng việc nó hứa** — dưới chuẩn hoá toàn cục cắt ưu thế ngoại lai
+104.8× → 9.8×. Nhưng `scale_norm='mean'`, thêm vào vì lý do khác hẳn (hazard bất biến
+tỉ lệ), **đã giải cùng bài toán đó và giải triệt để hơn**: 1.11× so với 9.77×. Nguyên
+nhân: `mean_k(d̃²) = 1` tại mọi vị trí theo định nghĩa, nên sau chuẩn hoá ngoại lai
+không còn xa, `φ_δ` không còn gì để hạ trọng số.
 
-### Sự cố kỹ thuật (ghi để tái lập)
+**Adaptive loss thừa so với một phép chuẩn hoá mà bản port CNN vốn đã bắt buộc.**
 
-`orchestrate_g3_r3.sh` `cd` vào thư mục gốc thay vì `runs/`, nên runner ghi CSV
-sai chỗ. Cơ chế dọn file tôi thêm vào watchdog làm **mất dữ liệu hai lần**:
-`mv -n` khiến run mới kẹt ở gốc (runner tạo lại file sau mỗi lần dọn); `mv -f`
-ghi đè bản đầy đủ bằng bản mới ít dòng hơn (bản ở gốc **không** tích luỹ).
-Bộ đếm tụt 62 → 55.
+### Giai đoạn B không chạy — tiết kiệm ~5.8 GPU-h
 
-Khôi phục toàn bộ qua `recover_109.py`: `_epochs.csv` không bị ảnh hưởng và giữ
-đủ 47 epoch mỗi run, đủ để dựng lại các dòng `_runs.csv`. `val_acc` khớp chính
-xác giá trị đọc được trước khi mất. Hai cột `val_f1`/`train_s` không suy ra được
-nên để trống thay vì điền số bịa.
+Ngoài cổng chặn đã thất bại, quét `δ` không sinh được thông tin mới. Tầm với độ sắc,
+cùng batch / cùng centers / K=10:
 
-**Bài học:** watchdog chỉ nên quan sát, không được sửa dữ liệu nó đang giám sát.
-Việc hợp nhất phải làm một lần sau khi runner kết thúc.
+| tham số | dải `H(u)/logK` | biên độ |
+|---|---|---:|
+| `m ∈ [1.1, 5]` | 0.6478 → 0.9998 | **0.3520** |
+| `δ ∈ [0.1, ∞]` | 0.9967 → 0.9990 | **0.0023** |
+
+Toàn dải `δ` nằm lọt giữa `m=2` (0.9963) và `m=3` (0.9991) — G1.2 đã đo accuracy tại
+đúng hai điểm đó (61.70 và 62.21, chênh 0.51 pp, CI chứa 0). Quét `δ` là quét lại một
+lát cắt hẹp hơn **150×** của trục đã quét.
+
+### Hệ quả cho bài báo
+
+Phát biểu *"port cơ chế DFKM vào FCM pooling không cải thiện accuracy"* trước đây chỉ
+có bằng chứng cho nửa entropy. Giờ đã đóng nốt nửa kia — và câu trả lời mạnh hơn một
+kết quả âm thường: adaptive loss **không thừa vì yếu**, mà thừa vì **`scale_norm='mean'`
+đã làm việc của nó tốt hơn**. Đây là cơ chế, không phải nhiễu.
+
+6/6 khe đã dùng hết.
+
+## Dọn mã (2026-08-21, sau khi dừng G3)
+
+Nhật ký phía trên nhắc tên một số script **đã bị xóa** trong đợt dọn này. Tên cũ
+giữ nguyên trong nhật ký vì đó là hồ sơ của việc đã xảy ra; bảng dưới ánh xạ sang
+mã hiện tại.
+
+| script cũ (đã xóa) | vai trò khi đó | thay bằng |
+|---|---|---|
+| `orchestrate.sh`, `orchestrate2.sh` | điều phối G0.4 → G1, bản nháp | `orchestrate3.sh` (rồi cũng xóa, G1 đã đóng) |
+| `orchestrate3.sh` | chạy lại G1 sau khi WSL restart | — (G1 hoàn tất, cổng đã đóng) |
+| `launch_g3_screen.sh` | phóng G3 với `SEEDS` truyền tay | `orchestrate_g3.sh` |
+| `orchestrate_g3_resume.sh`, `_r2.sh`, `_r3.sh` | ba bản vá viết tay sau ba lần mất điện | `orchestrate_g3.sh` (tự dò phần thiếu) |
+| `missing_g3.sh` | liệt kê (seed, arm) còn thiếu | trùng chức năng, gộp vào `orchestrate_g3.sh` |
+| `recover_109.py` | dựng lại 3 run seed 109 | `recover_runs.py` (tổng quát mọi seed) |
+| `gpu_sample.sh` | lấy mẫu GPU, hardcode PID 5396 | — |
+| `gpustat.sh`, `rate.sh`, `progress.sh`, `showruns.sh` | theo dõi vòng `g03_noise_floor` | — (vòng đó đã xong) |
+
+Từ 23 script còn 11. Ba sửa lỗi thật đi kèm, không chỉ dọn chữ:
+
+1. **`orchestrate_g3.sh` `cd` vào `runs/g3_screen/`**, không phải thư mục gốc.
+   Runner ghi CSV bằng đường dẫn tương đối (`f'{tag}_runs.csv'`) nên nơi ghi phụ
+   thuộc hoàn toàn vào thư mục hiện hành — đây chính là gốc rễ sự cố ngày 21/08.
+   Mẫu đúng đã có sẵn trong `launch_g3_screen.sh` (`mkdir -p g3_screen && cd
+   g3_screen`) từ trước; bản vá viết tay đã không theo.
+
+2. **`recover_runs.py` gộp `have` từ MỌI file `_runs.csv`**, không chỉ một. Bản
+   cũ chỉ đọc một file nên sẽ thêm trùng dòng cho run đã tồn tại ở file khác,
+   khiến phân tích ghép cặp đếm một seed hai lần.
+
+3. **`analyse_g3.py` DỪNG khi `split_id`/`epochs_run` không đồng nhất**, thay vì
+   in cảnh báo rồi chạy tiếp. Run khác `split_id` thấy tập train/val khác nhau
+   nên hiệu số giữa chúng không còn là hiệu số của arm; một dòng cảnh báo giữa
+   output dài rất dễ bị bỏ qua, và kết quả trộn lẫn trông như thật.
+
+Kiểm chứng sau khi dọn: `analyse_g3.py g3_screen` vẫn cho đúng **70 run / 12
+seed** với các con số không đổi; `test_dfkm_pooling` **23/23** và
+`test_data_splits` **9/9** pass. Không sửa file nào trong `cnn_poolings/` — mọi
+layer của bài báo giữ nguyên.
+
+## G5 — 5 arm × 5 seed 🔄 đang chạy 2026-08-22
+
+Theo yêu cầu người dùng: hai toán tử của bài báo (`mmax`, `mavg`) cộng ba arm
+đề xuất tạo thành 2×2 của mục A.
+
+```
+python -m cnn_poolings.scripts.run_pooling_experiment \
+  --backbone mini_alexnet --dataset imagenette --mode screening \
+  --arms mavg mmax dfkm adaptive dfkm_adaptive --baseline mavg \
+  --seeds 100 101 102 103 104 --out-prefix g5_five_arms
+```
+
+Ghi vào `runs/g5_five_arms/`, tag `g5_five_arms_20260822-084943_3b556b8a`,
+`split_id=24187504dfce` (khớp G3 — hiệu ghép cặp so được với dữ liệu cũ),
+`test=LOCKED`, train 8.252 / val 2.063.
+
+25 run. Ước lượng từ `train_s` thật của G3 (`mavg` 535 s, `mmax` 1334 s,
+`dfkm` 691 s; hai arm adaptive giả định ngang `dfkm`): **≈5,4 GPU-h**.
+
+Ba bẫy hạ tầng gặp lại khi phóng, ghi để lần sau khỏi mất thời gian:
+
+1. `wsl -- bash -lc '... &'` **không** giữ được tiến trình — distro tắt khi lệnh
+   trả về. Cần `setsid nohup ... < /dev/null & disown` trong một script `.sh`
+   nằm **trong** WSL (`~/launch_g5.sh`), không truyền chuỗi dài qua dòng lệnh.
+2. `cd` vào thư mục output (bắt buộc, vì runner ghi CSV bằng đường dẫn tương
+   đối) làm mất `cnn_poolings` khỏi `sys.path` → `ModuleNotFoundError`. Phải
+   `export PYTHONPATH="$ROOT"` trước khi gọi `python -m`.
+3. File mới tạo trên `/mnt/d` (drvfs) chưa hiện ngay với `tail` chạy liền sau —
+   không phải lỗi ghi, chỉ là độ trễ; đừng vội kết luận tiến trình đã chết.

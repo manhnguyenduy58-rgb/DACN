@@ -12,7 +12,7 @@ own allocator peak -- the number that has to fit, not the number nvidia-smi show
 (that includes the CUDA context and any other process).
 
     python -m cnn_poolings.scripts.preflight_vram --backbone mini_alexnet \
-        --arms mavg m1_affine m2_spatial --batch-size 32
+        --arms mavg dfkm --batch-size 32
 """
 import argparse
 
@@ -42,7 +42,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--backbone', choices=('lenet5', 'mini_alexnet'),
                     default='mini_alexnet')
-    ap.add_argument('--arms', nargs='+', default=['mavg', 'm1_affine', 'm2_spatial'])
+    ap.add_argument('--arms', nargs='+', default=['mavg', 'dfkm'])
     ap.add_argument('--batch-size', type=int, default=32)
     ap.add_argument('--input-shape', type=int, nargs=3, default=[32, 32, 3])
     ap.add_argument('--num-classes', type=int, default=10)

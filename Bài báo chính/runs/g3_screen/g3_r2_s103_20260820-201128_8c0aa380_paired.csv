@@ -1,2 +1,0 @@
-arm,n_seeds,val_acc_mean,val_acc_std,d_mean,d_std,ci95_lo,ci95_hi,p_paired_t,p_wilcoxon,wins
-m2_spatial,1,59.137,,0.0,,,,,,0

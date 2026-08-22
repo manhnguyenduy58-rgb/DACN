@@ -1,5 +1,0 @@
-dataset,backbone,arm,seed,repeat,split_id,config_hash,mode,n_params,n_params_trainable,flops,val_acc,val_f1,best_val_acc,best_epoch,final_train_acc,epochs_run,converged,train_s,test_acc,test_f1
-mnist,lenet5,mavg,100,0,83d1439b8565,0af3d3dc,screening,25338,25294,724462,33.33333333333333,27.314814814814813,33.33333432674408,1,13.88888955116272,1,True,2.7,nan,nan
-mnist,lenet5,m2_spatial,100,0,83d1439b8565,0af3d3dc,screening,25420,25356,726062,33.33333333333333,25.549242424242426,33.33333432674408,1,10.185185074806213,1,True,2.6,nan,nan
-mnist,lenet5,mavg,101,0,83d1439b8565,0af3d3dc,screening,25338,25294,724462,25.0,19.166666666666664,25.0,1,12.037037312984467,1,True,2.4,nan,nan
-mnist,lenet5,m2_spatial,101,0,83d1439b8565,0af3d3dc,screening,25420,25356,726062,25.0,18.98989898989899,25.0,1,15.27777761220932,1,True,2.7,nan,nan

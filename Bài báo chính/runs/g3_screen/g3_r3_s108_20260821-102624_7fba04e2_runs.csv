@@ -1,4 +1,0 @@
-dataset,backbone,arm,seed,repeat,split_id,config_hash,mode,n_params,n_params_trainable,flops,val_acc,val_f1,best_val_acc,best_epoch,final_train_acc,epochs_run,converged,train_s,test_acc,test_f1
-imagenette,mini_alexnet,dfkm_aux,108,0,24187504dfce,7fba04e2,screening,2742827,2741931,161148810,53.61124575860398,52.535823151009275,58.8948130607605,43,98.88511896133423,47,True,743.5,nan,nan
-imagenette,mini_alexnet,m1_affine,108,0,24187504dfce,7fba04e2,screening,2751787,2750891,162312714,63.645176926805625,64.04138233362367,66.06883406639099,40,98.33979606628418,47,True,715.0,nan,nan
-imagenette,mini_alexnet,m2_spatial,108,0,24187504dfce,7fba04e2,screening,2742947,2742021,160848650,56.810470189045084,56.045055633217785,67.52302646636963,38,98.42462539672852,47,True,679.4,nan,nan

@@ -519,6 +519,78 @@ def test_added_parameter_counts_match_the_registration():
     assert n(spatial) - n(base) == K * win, (n(spatial), n(base))     # M2: K|Omega|
 
 
+# ---------------------------------------------------------------- 24
+def test_adaptive_nests_its_own_baseline_at_large_delta():
+    """
+    phi_delta -> d~^2 as delta -> inf, so each adaptive arm must collapse onto the
+    delta-free arm it is paired against -- entropy onto 'dfkm', fcm onto 'mavg'.
+
+    This is what makes the 2x2 readable.  If the adaptive arms started somewhere
+    else, a measured difference would confound "delta left infinity" with "the arm
+    began from a different membership", and no sweep over delta could separate the
+    two.  The fcm limit holds because log mean_k(sq) is constant across k and the
+    softmax subtracts it.
+    """
+    x = _x()
+    for kwargs in ({'membership_mode': 'entropy', 'scale_norm': 'mean'},
+                   {'membership_mode': 'fcm', 'm': 2.0}):
+        plain = _built(x, **kwargs)
+        adapt = _built(x, distance_mode='adaptive', delta=1e7, **kwargs)
+        adapt.centers.assign(plain.centers)
+        adapt.lambda_raw.assign(plain.lambda_raw)
+        np.testing.assert_allclose(plain.memberships(x)[0].numpy(),
+                                   adapt.memberships(x)[0].numpy(),
+                                   rtol=1e-4, atol=1e-5,
+                                   err_msg=f'no nesting for {kwargs}')
+
+
+# ---------------------------------------------------------------- 25
+def test_adaptive_reaches_the_l21_regime_at_small_delta():
+    """
+    The other limit: phi_delta -> ||g|| as delta -> 0.
+
+    This is the half of DFKM the entropy port left out -- the robust end, where an
+    outlier window pulls on the centers linearly instead of quadratically.  Without
+    this assertion `delta` could be wired in backwards and the sweep would still
+    look plausible, since both limits produce valid memberships.
+    """
+    x = _x()
+    layer = _built(x, membership_mode='entropy', distance_mode='adaptive', delta=1e-6)
+    sq, _ = layer._distances(x, 1e-6)
+    sq_n = sq / (tf.reduce_mean(sq, axis=-1, keepdims=True) + 1e-6)
+    np.testing.assert_allclose(layer._adaptive(sq, 1e-6).numpy(),
+                               tf.sqrt(sq_n).numpy(), rtol=1e-4, atol=1e-5)
+
+
+# ---------------------------------------------------------------- 26
+def test_adaptive_is_scale_invariant_in_both_modes():
+    """
+    phi(alpha d) != alpha^2 phi(d): with a fixed delta the adaptive loss is NOT
+    scale-homogeneous, which is why it is applied to d~ = d/sqrt(mean_k d^2) and
+    not to d.  Applied to raw distances it would reintroduce the drift test 4
+    records, and delta would mean something different at every layer and epoch --
+    so a swept value would not name a fixed geometry.  This test is the guard on
+    that decision; it fails if anyone feeds `_adaptive` an unnormalised distance.
+
+    That guard has a price, and it is worth knowing before someone removes it to
+    "restore DFKM's robustness": normalising per location sets mean_k(d~^2) = 1
+    everywhere, so outliers are no longer far by the time phi sees them and the
+    robustness does not survive either.  `diagnose_adaptive.py` measures both
+    halves -- 1.11x -> 1.10x here against 104.8x -> 9.8x under one shared scale --
+    and the conclusion is to keep the normalisation: it caps outlier influence
+    harder than adaptive loss does.  Deleting this test to chase the other regime
+    trades a working guarantee for a weaker one.
+    """
+    x = _x()
+    for kwargs in ({'membership_mode': 'entropy'}, {'membership_mode': 'fcm', 'm': 2.0}):
+        layer = _built(x, distance_mode='adaptive', delta=1.0, **kwargs)
+        u1 = layer.memberships(x)[0].numpy()
+        layer.centers.assign(layer.centers * 5.0)
+        u2 = layer.memberships(x * 5.0)[0].numpy()
+        np.testing.assert_allclose(u1, u2, rtol=1e-4, atol=1e-5,
+                                   err_msg=f'adaptive drifts with scale for {kwargs}')
+
+
 TESTS = [
     test_fcm_mode_matches_fzooling_exactly,
     test_memberships_sum_to_one,
@@ -543,6 +615,9 @@ TESTS = [
     test_uniform_routing_is_content_independent,
     test_random_routing_freezes_the_partition,
     test_added_parameter_counts_match_the_registration,
+    test_adaptive_nests_its_own_baseline_at_large_delta,
+    test_adaptive_reaches_the_l21_regime_at_small_delta,
+    test_adaptive_is_scale_invariant_in_both_modes,
 ]
 
 

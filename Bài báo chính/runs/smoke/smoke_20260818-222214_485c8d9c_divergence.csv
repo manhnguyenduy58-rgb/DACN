@@ -1,5 +1,0 @@
-arm,runs,diverged,rate,ci95_lo,ci95_hi
-dfkm,1,0,0.0,0.0,0.975
-dfkm_aux,1,0,0.0,0.0,0.975
-mavg,1,0,0.0,0.0,0.975
-oracle_conv,1,0,0.0,0.0,0.975

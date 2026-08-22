@@ -78,24 +78,24 @@ ARMS = {
     'dfkm':          {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean'},
     'dfkm_raw':      {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'none'},
     'dfkm_fcm':      {'kind': 'dfkm', 'membership_mode': 'fcm'},
-    'dfkm_aux':      {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean',
-                      'aux_loss_weight': 0.1},
     'dfkm_frozen':   {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean',
                       'lambda_learnable': False},
-    # the escape routes of section 4 -- output channels that are not the exponent
-    'm1_affine':     {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean',
-                      'output_mode': 'affine'},
-    'm2_spatial':    {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean',
-                      'output_mode': 'spatial'},
-    # section 4b controls: same mechanism, routing taken away
-    'm1_random':     {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean',
-                      'output_mode': 'affine', 'routing': 'random'},
-    'm1_uniform':    {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean',
-                      'output_mode': 'affine', 'routing': 'uniform'},
-    'm2_random':     {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean',
-                      'output_mode': 'spatial', 'routing': 'random'},
-    'm2_uniform':    {'kind': 'dfkm', 'membership_mode': 'entropy', 'scale_norm': 'mean',
-                      'output_mode': 'spatial', 'routing': 'uniform'},
+    # DFKM's adaptive loss, the half of the paper ported last.  With 'dfkm'
+    # (entropy, plain) and 'mavg' (fcm, plain) these close a 2x2: fuzzifier axis
+    # (m vs lambda) crossed with distance axis (squared vs phi_delta).  Both nest
+    # their own baseline exactly at delta -> inf, so a paired difference isolates
+    # delta.  Sweep it with [delta=...].
+    #
+    # Registered before running, then measured (MECHANISMS.md section A): the
+    # outlier robustness these are for is already supplied -- more completely --
+    # by scale_norm='mean', and delta's remaining reach over membership sharpness
+    # is 150x narrower than m's and sits inside the range G1.2 swept flat.  Kept
+    # runnable because the 2x2 is what makes that statement checkable, not because
+    # a sweep is expected to move accuracy.
+    'adaptive':      {'kind': 'dfkm', 'membership_mode': 'fcm',
+                      'distance_mode': 'adaptive'},
+    'dfkm_adaptive': {'kind': 'dfkm', 'membership_mode': 'entropy',
+                      'scale_norm': 'mean', 'distance_mode': 'adaptive'},
     # section 4b controls: no FCM at all
     'ctrl_se':       {'kind': 'se'},
     'ctrl_conv':     {'kind': 'conv', 'depthwise': False},
@@ -108,6 +108,7 @@ ARM_KEYS = {
     'm': float, 'num_clusters': int, 'fzool_type': str, 'p': float,
     'p_lo': float, 'p_hi': float, 'p_init': str,
     'membership_mode': str, 'scale_norm': str, 'lambda_init': float,
+    'distance_mode': str, 'delta': float,
     'lambda_learnable': lambda v: str(v).lower() not in ('0', 'false', 'no'),
     'aux_loss_weight': float, 'router': str,
     'per_channel': lambda v: str(v).lower() not in ('0', 'false', 'no'),
@@ -186,6 +187,8 @@ def make_pool_factory(cfg):
                 num_clusters=cfg['num_clusters'], pool_size=(2, 2), strides=(2, 2),
                 p_inits=cfg['p_inits'], fzool_type=cfg.get('fzool_type', 'wavgf'),
                 membership_mode=cfg['membership_mode'], m=cfg['m'],
+                distance_mode=cfg.get('distance_mode', 'plain'),
+                delta=cfg.get('delta', 1.0),
                 scale_norm=cfg.get('scale_norm', 'mean'),
                 lambda_init=cfg.get('lambda_init'),
                 lambda_learnable=cfg.get('lambda_learnable', True),

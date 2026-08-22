@@ -36,6 +36,41 @@ restoring the invariance at the cost of departing from DFKM as published.  It is
 the default here, and that deviation must be stated whenever this layer is
 reported.  Tests 3-5 pin all three behaviours.
 
+THE OTHER HALF OF DFKM.  The paper's title names two contributions -- "Adaptive
+Loss and Entropy Regularization" -- and adaptive loss is listed first.  Only the
+entropy half was ported initially.  `distance_mode='adaptive'` supplies the rest:
+DFKM section III-A replaces the squared distance with
+
+    phi_delta(g) = (1 + delta) ||g||^2 / (||g|| + delta)
+
+which interpolates between the l21-norm (delta -> 0: a far window contributes
+||g||, not ||g||^2) and the Frobenius norm (delta -> inf).  It is orthogonal to
+`membership_mode`, so the two switches span a 2x2: the fuzzifier question (m vs
+lambda) on one axis, the distance geometry (squared vs adaptive) on the other.
+See `_adaptive` for why phi is applied to the scale-normalised distance and for
+the nesting property that collapses each adaptive arm onto its delta-free
+counterpart.
+
+AND WHAT MEASURING IT FOUND -- read before reaching for distance_mode='adaptive'.
+Adaptive loss exists to stop outliers from dragging the centroids.  It does that,
+but only where distances keep their relative magnitude: with one scale shared
+across locations, injected outliers (1% of windows at 10x, 76.9x further in raw
+d^2) take 104.8x the per-location center gradient of a clean window at delta ->
+inf and 9.8x at delta = 0.1, a 91% cut.  Under `scale_norm='mean'` the same
+outliers take 1.11x, and delta = 0.1 moves that to 1.10x -- nothing.  Per-location
+normalisation sets mean_k(d~^2) = 1 everywhere by construction, so an outlier
+location is not far once normalised and phi has nothing left to down-weight.
+
+The normalisation added for the scale hazard above therefore already solves the
+problem adaptive loss was designed for, and solves it better (1.11x vs 9.8x).
+Adaptive loss is redundant with it, not too weak for it.  What delta still
+commands is sharpness, and only a sliver of it: H(u)/logK spans 0.0023 over delta
+in [0.1, inf) where m spans 0.3520 over [1.1, 5] -- a 150x narrower slice, lying
+inside the interval between m = 2 and m = 3 where G1.2 already measured accuracy
+flat.  `cnn_poolings/scripts/diagnose_adaptive.py` reproduces all of this at
+initialisation on one batch; MECHANISMS.md section A records it against the
+predictions registered beforehand.
+
 What this layer does NOT fix: the output still leaves through p_map, a convex
 combination of the p_k, and ADAPTIVE_V2_REVIEW.md section 8.2 measured accuracy
 flat for fixed p in [1, 4].  Better memberships feed a quantity the network was
@@ -55,6 +90,7 @@ class DFKMPooling(Layer):
     def __init__(self, num_clusters=3, pool_size=(2, 2), strides=None, padding='VALID',
                  p_inits=None, p_min=1e-4, p_max=2e1,
                  membership_mode='entropy', m=2.0,
+                 distance_mode='plain', delta=1.0,
                  lambda_init=None, lambda_learnable=True,
                  lambda_min=1e-3, lambda_max=1e3,
                  scale_norm='mean', aux_loss_weight=0.0,
@@ -66,6 +102,11 @@ class DFKMPooling(Layer):
                              f"got {membership_mode!r}")
         if scale_norm not in ('none', 'mean'):
             raise ValueError(f"scale_norm must be 'none' or 'mean', got {scale_norm!r}")
+        if distance_mode not in ('plain', 'adaptive'):
+            raise ValueError(f"distance_mode must be 'plain' or 'adaptive', "
+                             f"got {distance_mode!r}")
+        if distance_mode == 'adaptive' and not delta > 0.0:
+            raise ValueError(f"delta must be > 0, got {delta!r}")
         if fzool_type.lower() not in ('wavgf', 'maxf'):
             raise ValueError(f"Unknown fzool_type {fzool_type!r}")
         if output_mode not in ('exponent', 'affine', 'spatial'):
@@ -84,6 +125,16 @@ class DFKMPooling(Layer):
         self.p_inits = p_inits
         self.membership_mode = membership_mode
         self.m = m
+        # delta is a swept hyper-parameter, not a weight.  DFKM section V-F grid
+        # searches it, and this repo already measured what happens to a learnable
+        # temperature here: ||grad lambda_raw|| ~ 1e-7 with beta = 0, because the
+        # only path to the loss is through p_map, whose sensitivity scales with
+        # the spread of the p_k.  A learnable delta would sit at its initial value
+        # for exactly the same reason and report a "learned" parameter that never
+        # moved.  (Sweeping it turned out to say little either -- see the module
+        # docstring -- but a sweep at least reports the flatness honestly.)
+        self.distance_mode = distance_mode
+        self.delta = float(delta)
         self.lambda_init = lambda_init
         self.lambda_learnable = lambda_learnable
         self.lambda_min = lambda_min
@@ -180,6 +231,53 @@ class DFKMPooling(Layer):
         sq = tf.reshape(sq, [B, H, W, self.num_clusters])
         return sq, tf.sqrt(sq)
 
+    def _adaptive(self, sq, eps):
+        """
+        DFKM's adaptive loss (section III-A), evaluated on the normalised distance.
+
+            phi_delta(g) = (1 + delta) ||g||^2 / (||g|| + delta)
+
+        delta -> 0   phi -> ||g||    l21-like: a far window pulls on the centers
+                                     linearly instead of quadratically
+        delta -> inf phi -> ||g||^2  Frobenius, i.e. the plain squared distance
+
+        WHY phi IS APPLIED TO d~ = d / sqrt(mean_k d^2), NOT TO d.  phi with a
+        fixed delta is not scale-homogeneous: phi(alpha d) != alpha^2 phi(d),
+        because delta sits in the denominator next to ||g|| and does not scale
+        with it.  Feeding raw distances would therefore put back exactly the drift
+        scale_norm='mean' exists to remove -- and worse, delta would silently
+        change meaning between layers and between epochs as the activation
+        amplitude moved, so a swept value would not name a fixed geometry.  On d~
+        the ratio is dimensionless and delta means one thing everywhere.
+
+        THE COST OF THAT CHOICE, MEASURED.  d~ divides by a per-location mean, so
+        mean_k(d~^2) = 1 at every location: the location's own magnitude is gone
+        before phi sees it, and with it the outlier robustness that motivates
+        adaptive loss in the first place.  Injected outliers keep 1.11x the clean
+        per-location center gradient at delta -> inf and 1.10x at delta = 0.1 --
+        no effect -- because scale_norm='mean' had already capped them.  The same
+        outliers under one shared scale go 104.8x -> 9.8x, so the mechanism works;
+        it is simply redundant here, and weaker than the normalisation it would
+        replace.  What survives is a narrow sharpness knob (H(u)/logK spans 0.0023
+        over delta, against 0.3520 over m).  Keep the normalisation; do not "fix"
+        this by feeding phi raw distances.
+
+        THE NESTING PROPERTY.  d~^2 = sq / mean_k(sq), so as delta -> inf,
+        phi -> d~^2 and
+
+            entropy:  softmax(-phi/lambda)          -> softmax(-sq/(lambda mean sq))
+            fcm:      softmax(-(q/2) log phi)       -> softmax(-q log d)
+
+        which are the delta-free arms bit for bit (the fcm case because
+        log mean_k(sq) is constant across k and softmax subtracts it).  Each
+        adaptive arm therefore starts from its own baseline rather than from a
+        different point, and a measured difference is attributable to delta and
+        nothing else.  Tests 24-25 pin both limits.
+        """
+        sq_n = sq / (tf.reduce_mean(sq, axis=-1, keepdims=True) + eps)
+        delta = tf.cast(self.delta, sq.dtype)
+        return (1.0 + delta) * sq_n / (tf.sqrt(sq_n) + delta)
+
     def memberships(self, inputs, eps=1e-6):
         """u at every location, plus the squared distances the aux loss reuses."""
         sq, d = self._distances(inputs, eps)
@@ -195,9 +293,21 @@ class DFKMPooling(Layer):
             # d^-q / sum_l d_l^-q, but the direct form overflows float32 once q
             # sharpens (2.3e36 at m=1.33, +inf at m=1.25).
             q = 2.0 / (self.m - 1.0)
+            if self.distance_mode == 'adaptive':
+                # Arm A1: the paper's fuzzifier kept, its distance geometry
+                # swapped.  Eq. 4 reads softmax(-q log d) = softmax(-(q/2) log d^2),
+                # so the substitution d^2 -> phi_delta happens inside the log and
+                # the exponent stays q/2.
+                return tf.nn.softmax(
+                    -0.5 * q * tf.math.log(self._adaptive(sq, eps) + eps), axis=-1), sq
             return tf.nn.softmax(-q * tf.math.log(d), axis=-1), sq
 
         lam = tf.cast(self._lambda(), sq.dtype)
+        if self.distance_mode == 'adaptive':
+            # Arm A2: both halves of DFKM at once -- entropy membership over the
+            # adaptive distance.  phi is already scale-free, so scale_norm has
+            # nothing left to do and is not consulted here.
+            return tf.nn.softmax(-self._adaptive(sq, eps) / lam, axis=-1), sq
         if self.scale_norm == 'mean':
             # Restores the scale invariance DFKM gives up.  Dividing by the mean
             # distance at this location makes the argument dimensionless, so the
@@ -340,6 +450,8 @@ class DFKMPooling(Layer):
             'p_max': self.p_max,
             'membership_mode': self.membership_mode,
             'm': self.m,
+            'distance_mode': self.distance_mode,
+            'delta': self.delta,
             'lambda_init': self.lambda_init,
             'lambda_learnable': self.lambda_learnable,
             'lambda_min': self.lambda_min,
